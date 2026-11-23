@@ -22,3 +22,4 @@ and production databases.
 | `0001_users_search_indexes.sql` | | | |
 | `0002_api_user_password_write_permission.sql` | | | |
 | `0003_application_anon_url.sql` | | | |
+| `0004_event_subscriber_admin_role_and_license_flags.sql` | | | |
