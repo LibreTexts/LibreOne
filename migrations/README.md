@@ -23,3 +23,4 @@ and production databases.
 | `0002_api_user_password_write_permission.sql` | | | |
 | `0003_application_anon_url.sql` | | | |
 | `0004_user_avatar_source.sql` | | | |
+| `0004_event_subscriber_admin_role_and_license_flags.sql` | | | |
