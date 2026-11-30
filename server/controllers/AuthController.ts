@@ -1331,13 +1331,15 @@ export class AuthController {
       ...(redirectURI && { redirect_uri: redirectURI }),
     });
     const resetLink = `${getProductionURL()}/passwordrecovery/complete?${linkParams.toString()}`;
+    // Send to the stored address, never the typed one: the lookup's collation matches
+    // variants (e.g. accents under utf8mb4_0900_ai_ci) that are different mailboxes.
     const emailRes = await mailSender.send({
-      destination: { to: [email] },
+      destination: { to: [foundUser.email] },
       ...emailTemplates.passwordResetLink({ resetLink }),
     });
     mailSender.destroy();
     if (!emailRes) {
-      console.error(`Error sending password reset email to "${email}"!`);
+      console.error(`Error sending password reset email to "${foundUser.email}"!`);
       return errors.internalServerError(res);
     }
 

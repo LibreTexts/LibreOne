@@ -1,4 +1,4 @@
--- 0003_normalize_email_case.sql
+-- 0005_normalize_email_case.sql
 -- Canonicalizes stored email addresses and pins the collation of every email column.
 --
 -- The application now writes addresses in one canonical form (trim, Unicode NFC,
@@ -16,7 +16,9 @@
 -- PASS 0 - survey. Record the answers before changing anything.
 -- ---------------------------------------------------------------------------
 
--- utf8mb4_0900_as_ci in PASS 3 requires MySQL 8.0 or newer.
+-- utf8mb4_0900_as_ci in PASS 3 requires MySQL 8.0 or newer. If VERSION() is below 8.0,
+-- STOP: do not run PASS 3, and keep the existing collation. There is no safe 5.7
+-- substitute (see PASS 3).
 SELECT VERSION();
 
 -- What the columns are today. A *_ci collation here means no case-variant duplicates
@@ -66,10 +68,18 @@ SELECT COUNT(*) FROM `email_events`        WHERE `email` <> BINARY LOWER(`email`
 -- PASS 3 - collation. Only once PASS 2 reports zero on all three counts.
 -- ---------------------------------------------------------------------------
 -- utf8mb4_0900_as_ci is accent-sensitive and case-insensitive, which is exactly the
--- application policy. On MySQL 5.7, use utf8mb4_bin instead (exact match, correct
--- because the application always writes lowercase). Do NOT substitute
--- utf8mb4_unicode_ci or utf8mb4_general_ci: both are accent-INSENSITIVE and would
--- collapse jose@x.com and jose@x.com-with-an-accent into one address.
+-- application policy. Do NOT substitute any other collation:
+--   - utf8mb4_bin (or any *_cs) is case-sensitive. Apereo CAS checks passwords by
+--     querying users.email directly with the address exactly as typed, so a user who
+--     types John@Uni.edu would match no row and be locked out.
+--   - utf8mb4_unicode_ci and utf8mb4_general_ci are accent-INSENSITIVE and would
+--     collapse jose@x.com and jose@x.com-with-an-accent into one address.
+--
+-- LOCKING: changing the collation of an indexed column forces a full table copy
+-- (ALGORITHM=COPY). Reads continue, but every write to the table waits until the copy
+-- finishes. The CAS interrupt check writes users.last_access on every login, so SSO
+-- logins hang for the duration of the users rebuild. Run this pass in a low-traffic
+-- maintenance window, and time it against a staging copy of production first.
 
 ALTER TABLE `users`
   MODIFY `email` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci NOT NULL;

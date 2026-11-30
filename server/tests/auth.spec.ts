@@ -8,7 +8,9 @@ import { randomBytes } from 'crypto';
 import { Op } from 'sequelize';
 import { server } from '..';
 import { Application, EmailVerification, ResetPasswordToken, User, UserApplication } from '../models';
+import sinon from 'sinon';
 import { EmailVerificationController } from '../controllers/EmailVerificationController';
+import { MailController } from '../controllers/MailController';
 import { createSessionCookiesForTest, destroyTestSessions, testAppData } from './test-helpers';
 
 describe('Authentication and Authorization', async () => {
@@ -92,8 +94,8 @@ describe('Authentication and Authorization', async () => {
 
       expect(verifyResponse.status).to.equal(200);
       expect(verifyResponse.body?.data).to.deep.equal({ uuid });
-
-      await user1?.destroy();
+      // No manual cleanup: verify-email opens a session that references the user, and
+      // afterEach removes sessions before users.
     });
     it('should error on existing user differing only by case', async () => {
       await User.create({
@@ -271,6 +273,33 @@ describe('Authentication and Authorization', async () => {
       expect(foundToken).to.exist;
 
       await foundToken?.destroy();
+    });
+    it('should never send a reset link to a look-alike address the lookup matched', async () => {
+      const user1 = await User.create({
+        uuid: uuidv4(),
+        email: 'info@libretexts.org',
+      });
+      const typed = 'info@libretéxts.org';
+      const sendStub = sinon.stub(MailController.prototype, 'send').resolves(true);
+
+      try {
+        const response = await request(server)
+          .post('/api/v1/auth/passwordrecovery')
+          .send({ email: typed });
+
+        expect(response.status).to.equal(200);
+        // Under an accent-insensitive collation the lookup matches user1; under an
+        // accent-sensitive one it matches nothing. Either way the typed address must
+        // never receive the link.
+        const recipients = sendStub.args.flatMap(([params]) => params.destination.to ?? []);
+        expect(recipients).to.not.include(typed);
+        if (sendStub.called) {
+          expect(recipients).to.deep.equal([user1.email]);
+        }
+      } finally {
+        sendStub.restore();
+        await ResetPasswordToken.destroy({ where: { uuid: user1.uuid } });
+      }
     });
     it('should complete password reset', async () => {
       const user1 = await User.create({
