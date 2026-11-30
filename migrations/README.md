@@ -12,8 +12,13 @@ and production databases.
 - Files are named `NNNN_short_description.sql` and applied in ascending order.
 - A file is never edited after it merges. Corrections go in a new file.
 - Every change here must also be reflected in the Sequelize model, so the test database
-  (`sync({ alter: true })`) ends up with the same schema.
+  (`sync({ alter: true })`) ends up with the same schema. Exception: column collations
+  pinned by `0005_normalize_email_case.sql` are not declared on the models, since the
+  application normalizes emails itself and tests assert that instead.
 - Apply with `mysql -h <host> -u <user> -p <database> < migrations/NNNN_*.sql`.
+  Exception: `0005_normalize_email_case.sql` is a manual, multi-pass procedure. Run it
+  pass by pass from an interactive session as its header describes, never piped whole.
+  Its PASS 3 locks writes to `users`, so schedule it in a low-traffic window.
 
 ## Applied
 
@@ -23,3 +28,4 @@ and production databases.
 | `0002_api_user_password_write_permission.sql` | | | |
 | `0003_application_anon_url.sql` | | | |
 | `0004_event_subscriber_admin_role_and_license_flags.sql` | | | |
+| `0005_normalize_email_case.sql` | | | |
