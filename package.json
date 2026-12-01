@@ -11,7 +11,7 @@
     "client:build": "npm run clean && vike build",
     "server:prod": "NODE_ENV=production tsx ./server",
     "prepare": "husky install",
-    "test": "NODE_ENV=test mocha",
+    "test": "NODE_ENV=test RATE_LIMIT_UNAUTH_PER_MIN=300 mocha",
     "coverage": "c8 npm run test"
   },
   "author": "",

@@ -13,6 +13,16 @@ import { EmailVerificationController } from '../controllers/EmailVerificationCon
 import { MailController } from '../controllers/MailController';
 import { createSessionCookiesForTest, destroyTestSessions, testAppData } from './test-helpers';
 
+const registerAndGetPendingCookie = async (email: string): Promise<string> => {
+  const response = await request(server)
+    .post('/api/v1/auth/register')
+    .send({ email, password: 'ThisIsASuperStrongPassword!' });
+  const cookies: string[] = response.get('Set-Cookie') ?? [];
+  const pending = cookies.find((c) => c.startsWith('one_pending_registration='));
+  expect(pending).to.exist;
+  return pending!.split(';')[0];
+};
+
 describe('Authentication and Authorization', async () => {
   let defaultApp1: Application;
   let defaultApp2: Application;
@@ -124,32 +134,86 @@ describe('Authentication and Authorization', async () => {
       expect(membership).to.exist;
     });
     it('should rate limit verification resends', async () => {
-      await request(server)
-        .post('/api/v1/auth/register')
-        .send({ email: 'info@libretexts.org', password: 'ThisIsASuperStrongPassword!' });
+      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
 
       const response = await request(server)
         .post('/api/v1/auth/resend-verification')
-        .send({ email: 'info@libretexts.org' });
+        .set('Cookie', cookie);
 
       expect(response.status).to.equal(429);
       expect(response.get('Retry-After')).to.exist;
     });
-    it('should change the email on an unverified registration', async () => {
-      await request(server)
-        .post('/api/v1/auth/register')
-        .send({ email: 'info@libretexts.org', password: 'ThisIsASuperStrongPassword!' });
+    it('should refuse resends and email changes without the pending registration cookie', async () => {
+      await registerAndGetPendingCookie('info@libretexts.org');
+
+      const resend = await request(server).post('/api/v1/auth/resend-verification');
+      expect(resend.status).to.equal(401);
+
+      const change = await request(server)
+        .post('/api/v1/auth/registration-email')
+        .send({ new_email: 'attacker@libretexts.org', password: 'ThisIsASuperStrongPassword!' });
+      expect(change.status).to.equal(401);
+      const user = await User.findOne({ where: { email: 'info@libretexts.org' } });
+      expect(user).to.exist;
+    });
+    it('should refuse an email change with the cookie but the wrong password', async () => {
+      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
+
+      const change = await request(server)
+        .post('/api/v1/auth/registration-email')
+        .set('Cookie', cookie)
+        .send({ new_email: 'attacker@libretexts.org', password: 'NotTheOwnersPassword!123' });
+      expect(change.status).to.equal(401);
+      const user = await User.findOne({ where: { email: 'info@libretexts.org' } });
+      expect(user).to.exist;
+    });
+    it('should change the email on an unverified registration and void the old code', async () => {
+      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
+      const oldVerification = await EmailVerification.findOne({ where: { email: 'info@libretexts.org' } });
+      expect(oldVerification).to.exist;
 
       const response = await request(server)
         .post('/api/v1/auth/registration-email')
-        .send({ email: 'info@libretexts.org', new_email: 'jordan@libretexts.org' });
+        .set('Cookie', cookie)
+        .send({ new_email: 'Jordan@LibreTexts.org', password: 'ThisIsASuperStrongPassword!' });
 
       expect(response.status).to.equal(200);
       expect(response.body?.data?.email).to.equal('jordan@libretexts.org');
       const user = await User.findOne({ where: { email: 'jordan@libretexts.org' } });
       expect(user).to.exist;
-      const verification = await EmailVerification.findOne({ where: { email: 'jordan@libretexts.org' } });
-      expect(verification).to.exist;
+      const verifications = await EmailVerification.findAll({ where: { user_id: user!.uuid } });
+      expect(verifications).to.have.length(1);
+      expect(verifications[0].email).to.equal('jordan@libretexts.org');
+
+      const staleVerify = await request(server)
+        .post('/api/v1/auth/verify-email')
+        .send({ email: 'info@libretexts.org', code: oldVerification!.code });
+      expect(staleVerify.status).to.equal(400);
+      expect(staleVerify.get('Set-Cookie')).to.not.exist;
+    });
+    it('should reject a code sent to an address the account no longer uses', async () => {
+      const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org' });
+      const verifyCode = await new EmailVerificationController().createVerification(
+        user1.uuid,
+        'old@libretexts.org',
+      );
+
+      const response = await request(server)
+        .post('/api/v1/auth/verify-email')
+        .send({ email: 'old@libretexts.org', code: verifyCode });
+      expect(response.status).to.equal(400);
+    });
+    it('should report the pending registration for this browser only', async () => {
+      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
+
+      const withCookie = await request(server)
+        .get('/api/v1/auth/pending-registration')
+        .set('Cookie', cookie);
+      expect(withCookie.status).to.equal(200);
+      expect(withCookie.body?.data?.email).to.equal('info@libretexts.org');
+
+      const withoutCookie = await request(server).get('/api/v1/auth/pending-registration');
+      expect(withoutCookie.status).to.equal(404);
     });
     it('should register and verify a mixed-case address in canonical form', async () => {
       const response = await request(server)

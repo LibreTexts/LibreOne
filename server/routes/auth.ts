@@ -33,8 +33,11 @@ authRouter.route('/register').post(
 );
 
 authRouter.route('/resend-verification').post(
-  validate(AuthValidator.resendVerificationSchema, 'body'),
   catchInternal((req, res) => controller.resendVerification(req, res)),
+);
+
+authRouter.route('/pending-registration').get(
+  catchInternal((req, res) => controller.getPendingRegistration(req, res)),
 );
 
 authRouter.route('/registration-email').post(
