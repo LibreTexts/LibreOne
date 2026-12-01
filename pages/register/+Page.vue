@@ -42,6 +42,7 @@
   import RegistrationShell from '@components/registration/RegistrationShell.vue';
   import VerifyEmail from '@components/registration/VerifyEmail.vue';
   import type { RegistrationAccount, RegistrationProfile } from '@components/registration/types';
+  import { normalizeEmail } from '../../email';
 
   const props = usePageProps<{
     loginURL: string;
@@ -67,7 +68,31 @@
     if (props.serviceURL) {
       document.cookie = `post_register_service_url=${props.serviceURL}; path=/; SameSite=Strict`;
     }
+    resumePendingRegistration();
   });
+
+  /**
+   * Returns to the verify step for an unverified account this browser created, so a reload
+   * or a failed email send does not strand the user behind "email taken".
+   *
+   * @param expectedEmail - Only resume if the pending account uses this address.
+   * @returns True if the verify step was opened.
+   */
+  async function resumePendingRegistration(expectedEmail?: string): Promise<boolean> {
+    try {
+      const result = await axios.get('/auth/pending-registration');
+      const pendingEmail: string = result.data?.data?.email;
+      if (!pendingEmail || (expectedEmail && normalizeEmail(expectedEmail) !== pendingEmail)) {
+        return false;
+      }
+      account.email = pendingEmail;
+      account.password = '';
+      stage.value = 'verify';
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   function onContinue(next: RegistrationAccount) {
     account.firstName = next.firstName;
@@ -106,6 +131,9 @@
     } catch (error) {
       creating.value = false;
       if (error instanceof AxiosError && error.response?.status === 409) {
+        if (await resumePendingRegistration(account.email)) {
+          return;
+        }
         emailTaken.value = true;
         account.password = '';
         stage.value = 'account';

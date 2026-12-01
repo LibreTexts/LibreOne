@@ -122,6 +122,16 @@
           :error-message="emailError"
           required
         />
+        <Input
+          name="current_password"
+          type="password"
+          autocomplete="current-password"
+          :label="$t('common.password')"
+          v-model="changePassword"
+          :error="Boolean(passwordError)"
+          :error-message="passwordError"
+          required
+        />
         <Button
           type="submit"
           variant="outline"
@@ -165,6 +175,8 @@
   const changing = ref(false);
   const newEmail = ref('');
   const emailError = ref('');
+  const changePassword = ref('');
+  const passwordError = ref('');
   let cooldownTimer: ReturnType<typeof setInterval> | undefined;
 
   onMounted(() => startCooldown(60));
@@ -244,7 +256,7 @@
     resending.value = true;
     verifyError.value = '';
     try {
-      const result = await axios.post('/auth/resend-verification', { email: currentEmail.value });
+      const result = await axios.post('/auth/resend-verification');
       startCooldown(Number(result.data?.data?.retry_after) || 60);
     } catch (error) {
       if (error instanceof AxiosError && error.response?.status === 429) {
@@ -261,6 +273,7 @@
   async function submitEmailChange(event: Event) {
     event.preventDefault();
     emailError.value = '';
+    passwordError.value = '';
     const nextEmail = newEmail.value.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
       emailError.value = t('register.email_invalid');
@@ -268,19 +281,22 @@
     }
     changing.value = true;
     try {
-      await axios.post('/auth/registration-email', {
-        email: currentEmail.value,
+      const result = await axios.post('/auth/registration-email', {
         new_email: nextEmail,
+        password: changePassword.value,
       });
-      currentEmail.value = nextEmail;
-      emit('email-changed', nextEmail);
+      currentEmail.value = result.data?.data?.email ?? nextEmail;
+      emit('email-changed', currentEmail.value);
       newEmail.value = '';
+      changePassword.value = '';
       changingEmail.value = false;
       digits.value = ['', '', '', '', '', ''];
       startCooldown(60);
     } catch (error) {
       if (error instanceof AxiosError && error.response?.status === 409) {
         emailError.value = t('register.email_taken');
+      } else if (error instanceof AxiosError && error.response?.status === 401) {
+        passwordError.value = t('register.change_email_password_wrong');
       } else {
         emailError.value = t('common.unknownerror');
       }
