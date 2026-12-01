@@ -74,7 +74,7 @@
     "brand_headline": "One account for every LibreTexts app",
     "brand_supporting": "Read in the Libraries, assign homework in ADAPT, and publish with Conductor, all with the same login.",
     "brand_footer": "LibreTexts is a non-profit open education platform.",
-    "brand_step2": "Your role and institution decide which tools and courses you see first.",
+    "brand_step2": "Your role and institution help us recommend the right tools and resources for you.",
     "almost_done": "Almost done, {name}",
     "signed_up_as": "Signed up as {email}",
     "step2_header": "How will you use LibreTexts?",
@@ -102,6 +102,7 @@
     "resend_wait": "Resend code ({seconds}s)",
     "change_email": "Change email",
     "change_email_submit": "Send a new code",
+    "change_email_password_wrong": "That password does not match this account.",
     "digit": "Digit {n} of 6"
   },
   "complete_registration_name": {
