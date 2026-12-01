@@ -15,16 +15,12 @@ export const registerSchema = joi.object({
 });
 
 export const checkEmailSchema = joi.object({
-  email: joi.string().email().required(),
-});
-
-export const resendVerificationSchema = joi.object({
-  email: joi.string().email().required(),
+  email: emailValidator.required(),
 });
 
 export const changeRegistrationEmailSchema = joi.object({
-  email: joi.string().email().required(),
-  new_email: joi.string().email().required(),
+  new_email: emailValidator.required(),
+  password: joi.string().max(255).required(),
 });
 
 export const externalProvisionUserSchema = joi.object({

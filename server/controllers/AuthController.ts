@@ -31,7 +31,6 @@ import type { CookieOptions, Request, Response } from 'express';
 import type {
   RegisterBody,
   CheckEmailBody,
-  ResendVerificationBody,
   ChangeRegistrationEmailBody,
   VerifyEmailBody,
   CompleteLoginQuery,
@@ -53,6 +52,8 @@ import { AppLicenseController } from './AppLicenseController';
 
 const SESSION_SECRET = new TextEncoder().encode(process.env.SESSION_SECRET);
 const VERIFICATION_RESEND_COOLDOWN_MS = 60_000;
+const PENDING_REGISTRATION_COOKIE = 'one_pending_registration';
+const PENDING_REGISTRATION_PURPOSE = 'pending_registration';
 const SESSION_DOMAIN = getProductionURL();
 const COOKIE_DOMAIN = SESSION_DOMAIN.replace('https://', '');
 const SESSION_DEFAULT_EXPIRY_MINUTES = 7 * 24 * 60; // 7 days
@@ -544,6 +545,8 @@ export class AuthController {
         verify_status: 'not_attempted',
         registration_type: 'self',
       });
+      // Set before sending mail so a failed send still lets this browser resume and resend.
+      await this.attachPendingRegistrationCookie(res, newUser.uuid);
 
       if (organizationId) {
         await UserOrganization.create({
@@ -583,10 +586,9 @@ export class AuthController {
    * Limited to one send per minute for that account.
    */
   public async resendVerification(req: Request, res: Response): Promise<Response> {
-    const { email } = req.body as ResendVerificationBody;
-    const foundUser = await User.findOne({ where: { email } });
-    if (!foundUser || foundUser.registration_complete || !foundUser.disabled) {
-      return errors.badRequest(res);
+    const foundUser = await this.findPendingRegistrant(req);
+    if (!foundUser) {
+      return errors.unauthorized(res);
     }
 
     const retryAfter = await this.verificationRetryAfterSeconds(foundUser.uuid);
@@ -608,14 +610,14 @@ export class AuthController {
    * Only accounts that have not finished registration can use this.
    */
   public async changeRegistrationEmail(req: Request, res: Response): Promise<Response> {
-    const { email, new_email: newEmail } = req.body as ChangeRegistrationEmailBody;
-    if (email.toLowerCase() === newEmail.toLowerCase()) {
-      return errors.badRequest(res, 'Enter a different email address.');
+    const { new_email: newEmail, password } = req.body as ChangeRegistrationEmailBody;
+    const foundUser = await this.findPendingRegistrant(req);
+    // The cookie alone is not enough: anyone later on the same browser would hold it too.
+    if (!foundUser?.password || !(await bcrypt.compare(password, foundUser.password))) {
+      return errors.unauthorized(res);
     }
-
-    const foundUser = await User.findOne({ where: { email } });
-    if (!foundUser || foundUser.registration_complete || !foundUser.disabled) {
-      return errors.badRequest(res);
+    if (foundUser.email === newEmail) {
+      return errors.badRequest(res, 'Enter a different email address.');
     }
 
     const taken = await User.findOne({ where: { email: newEmail } });
@@ -626,7 +628,7 @@ export class AuthController {
     try {
       foundUser.email = newEmail;
       await foundUser.save();
-      await this.issueVerificationEmail(foundUser.uuid, newEmail);
+      await this.issueVerificationEmail(foundUser.uuid, foundUser.email);
     } catch (e) {
       if (e instanceof UniqueConstraintError) {
         return errors.conflict(res);
@@ -636,9 +638,70 @@ export class AuthController {
 
     return res.send({
       data: {
-        email: newEmail,
+        email: foundUser.email,
       },
     });
+  }
+
+  /**
+   * Returns the email of the unverified registration started in this browser, so the
+   * verify step survives a reload or a failed send.
+   */
+  public async getPendingRegistration(req: Request, res: Response): Promise<Response> {
+    const foundUser = await this.findPendingRegistrant(req);
+    if (!foundUser) {
+      return errors.notFound(res);
+    }
+    return res.send({
+      data: {
+        email: foundUser.email,
+      },
+    });
+  }
+
+  /**
+   * Proves the browser that called `register` is the one asking to resend or change the
+   * email, without opening a session before the address is verified.
+   */
+  private async attachPendingRegistrationCookie(res: Response, uuid: string): Promise<void> {
+    const token = await new SignJWT({ purpose: PENDING_REGISTRATION_PURPOSE })
+      .setSubject(uuid)
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuedAt()
+      .setIssuer(SESSION_DOMAIN)
+      .setAudience(SESSION_DOMAIN)
+      .setExpirationTime('1d') // matches the verification code lifetime
+      .sign(SESSION_SECRET);
+    res.cookie(PENDING_REGISTRATION_COOKIE, token, {
+      path: '/api/v1/auth',
+      httpOnly: true,
+      sameSite: 'strict',
+      maxAge: 24 * 60 * 60 * 1000,
+      secure: process.env.NODE_ENV === 'production',
+    });
+  }
+
+  private async findPendingRegistrant(req: Request): Promise<User | null> {
+    const token = req.cookies?.[PENDING_REGISTRATION_COOKIE];
+    if (!token) {
+      return null;
+    }
+    try {
+      const { payload } = await jwtVerify(token, SESSION_SECRET, {
+        issuer: SESSION_DOMAIN,
+        audience: SESSION_DOMAIN,
+      });
+      if (payload.purpose !== PENDING_REGISTRATION_PURPOSE || !payload.sub) {
+        return null;
+      }
+      const foundUser = await User.unscoped().findOne({ where: { uuid: payload.sub } });
+      if (!foundUser || foundUser.registration_complete || !foundUser.disabled) {
+        return null;
+      }
+      return foundUser;
+    } catch {
+      return null;
+    }
   }
 
   private async verificationRetryAfterSeconds(userId: string): Promise<number> {
@@ -660,6 +723,8 @@ export class AuthController {
     if (!mailSender.isReady()) {
       throw new Error('No mail sender available to issue email verification!');
     }
+    // One live code per registrant: stale codes would survive an email change and widen guessing.
+    await EmailVerification.destroy({ where: { user_id: uuid } });
     const verifyCode = await verificationController.createVerification(uuid, email);
     const emailRes = await verificationController.sendEmailVerificationMessage(
       mailSender,
@@ -689,7 +754,8 @@ export class AuthController {
     }
 
     const foundUser = await User.findOne({ where: { uuid: foundVerification.uuid } });
-    if (!foundUser) {
+    // A code only proves the address it was sent to, so it must still be the account's email.
+    if (!foundUser || foundUser.email !== foundVerification.email) {
       return errors.badRequest(res);
     }
 
