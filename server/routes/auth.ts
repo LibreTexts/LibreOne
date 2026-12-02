@@ -40,11 +40,6 @@ authRouter.route('/pending-registration').get(
   catchInternal((req, res) => controller.getPendingRegistration(req, res)),
 );
 
-authRouter.route('/registration-email').post(
-  validate(AuthValidator.changeRegistrationEmailSchema, 'body'),
-  catchInternal((req, res) => controller.changeRegistrationEmail(req, res)),
-);
-
 authRouter.route('/verify-email').post(
   validate(AuthValidator.verifyEmailSchema, 'body'),
   catchInternal((req, res) => controller.verifyRegistrationEmail(req, res)),
