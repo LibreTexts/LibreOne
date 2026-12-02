@@ -40,7 +40,7 @@
         class="mt-2 text-base leading-normal text-zinc-600"
       >
         <template #email>
-          <strong class="text-zinc-900">{{ currentEmail }}</strong>
+          <strong class="text-zinc-900">{{ props.email }}</strong>
         </template>
       </i18n-t>
 
@@ -101,47 +101,11 @@
         <button
           type="button"
           class="font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          @click="changingEmail = !changingEmail"
+          @click="emit('change-email')"
         >
           {{ $t('register.change_email') }}
         </button>
       </div>
-
-      <form
-        v-if="changingEmail"
-        class="mt-4 flex flex-col gap-3"
-        @submit="submitEmailChange"
-      >
-        <Input
-          name="new_email"
-          type="email"
-          autocomplete="email"
-          :label="$t('common.email')"
-          v-model="newEmail"
-          :error="Boolean(emailError)"
-          :error-message="emailError"
-          required
-        />
-        <Input
-          name="current_password"
-          type="password"
-          autocomplete="current-password"
-          :label="$t('common.password')"
-          v-model="changePassword"
-          :error="Boolean(passwordError)"
-          :error-message="passwordError"
-          required
-        />
-        <Button
-          type="submit"
-          variant="outline"
-          full-width
-          :loading="changing"
-          :disabled="changing"
-        >
-          {{ $t('register.change_email_submit') }}
-        </Button>
-      </form>
     </div>
   </div>
 </template>
@@ -150,7 +114,7 @@
   import { onBeforeUnmount, onMounted, ref } from 'vue';
   import { AxiosError } from 'axios';
   import { useI18n } from 'vue-i18n';
-  import { Button, Heading, Input } from '@libretexts/davis-vue';
+  import { Button, Heading } from '@libretexts/davis-vue';
   import { useAxios } from '@renderer/useAxios';
 
   const props = defineProps<{
@@ -158,31 +122,28 @@
   }>();
 
   const emit = defineEmits<{
-    (e: 'email-changed', email: string): void;
+    (e: 'change-email'): void;
   }>();
 
   const { t } = useI18n();
   const axios = useAxios();
 
-  const currentEmail = ref(props.email);
   const digits = ref<string[]>(['', '', '', '', '', '']);
   const inputs = ref<Array<HTMLInputElement | null>>([]);
   const loading = ref(false);
   const verifyError = ref('');
   const cooldown = ref(60);
   const resending = ref(false);
-  const changingEmail = ref(false);
-  const changing = ref(false);
-  const newEmail = ref('');
-  const emailError = ref('');
-  const changePassword = ref('');
-  const passwordError = ref('');
   let cooldownTimer: ReturnType<typeof setInterval> | undefined;
 
   onMounted(() => startCooldown(60));
   onBeforeUnmount(() => {
     if (cooldownTimer) clearInterval(cooldownTimer);
   });
+
+  function isStaleRegistration(error: unknown): error is AxiosError {
+    return error instanceof AxiosError && error.response?.status === 401;
+  }
 
   function setInput(element: unknown, index: number) {
     inputs.value[index] = element instanceof HTMLInputElement ? element : null;
@@ -230,7 +191,7 @@
     loading.value = true;
     try {
       await axios.post('/auth/verify-email', {
-        email: currentEmail.value,
+        email: props.email,
         code: Number(code),
       });
       const params = new URLSearchParams(window.location.search);
@@ -246,6 +207,11 @@
       window.location.assign('/registration-complete');
     } catch (error) {
       loading.value = false;
+      // This browser's registration was replaced or expired: only starting over helps.
+      if (isStaleRegistration(error) && error.config?.url === '/auth/verify-email') {
+        emit('change-email');
+        return;
+      }
       verifyError.value = t('register.verify_invalid');
       console.error(error);
     }
@@ -259,7 +225,9 @@
       const result = await axios.post('/auth/resend-verification');
       startCooldown(Number(result.data?.data?.retry_after) || 60);
     } catch (error) {
-      if (error instanceof AxiosError && error.response?.status === 429) {
+      if (isStaleRegistration(error)) {
+        emit('change-email');
+      } else if (error instanceof AxiosError && error.response?.status === 429) {
         const retryAfter = Number(error.response.headers?.['retry-after']);
         startCooldown(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 60);
       } else {
@@ -267,41 +235,6 @@
       }
     } finally {
       resending.value = false;
-    }
-  }
-
-  async function submitEmailChange(event: Event) {
-    event.preventDefault();
-    emailError.value = '';
-    passwordError.value = '';
-    const nextEmail = newEmail.value.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
-      emailError.value = t('register.email_invalid');
-      return;
-    }
-    changing.value = true;
-    try {
-      const result = await axios.post('/auth/registration-email', {
-        new_email: nextEmail,
-        password: changePassword.value,
-      });
-      currentEmail.value = result.data?.data?.email ?? nextEmail;
-      emit('email-changed', currentEmail.value);
-      newEmail.value = '';
-      changePassword.value = '';
-      changingEmail.value = false;
-      digits.value = ['', '', '', '', '', ''];
-      startCooldown(60);
-    } catch (error) {
-      if (error instanceof AxiosError && error.response?.status === 409) {
-        emailError.value = t('register.email_taken');
-      } else if (error instanceof AxiosError && error.response?.status === 401) {
-        passwordError.value = t('register.change_email_password_wrong');
-      } else {
-        emailError.value = t('common.unknownerror');
-      }
-    } finally {
-      changing.value = false;
     }
   }
 </script>

@@ -7,7 +7,7 @@ import Joi from 'joi';
 import { randomBytes } from 'crypto';
 import { Op } from 'sequelize';
 import { server } from '..';
-import { Application, EmailVerification, MarketingConsentEvent, Organization, ResetPasswordToken, User, UserApplication, UserOrganization } from '../models';
+import { Application, EmailVerification, MarketingConsentEvent, Organization, ResetPasswordToken, sequelize, User, UserApplication, UserOrganization } from '../models';
 import sinon from 'sinon';
 import { EmailVerificationController } from '../controllers/EmailVerificationController';
 import { MailController } from '../controllers/MailController';
@@ -21,6 +21,19 @@ const registerAndGetPendingCookie = async (email: string): Promise<string> => {
   const pending = cookies.find((c) => c.startsWith('one_pending_registration='));
   expect(pending).to.exist;
   return pending!.split(';')[0];
+};
+
+/** Moves the latest code for an address past the resend cooldown. */
+const expireResendCooldown = async (email: string): Promise<void> => {
+  await sequelize.query('UPDATE email_verifications SET created_at = ? WHERE email = ?', {
+    replacements: [new Date(Date.now() - 120_000), email],
+  });
+};
+
+const codeFor = async (email: string): Promise<number> => {
+  const verification = await EmailVerification.findOne({ where: { email } });
+  expect(verification).to.exist;
+  return verification!.code;
 };
 
 describe('Authentication and Authorization', async () => {
@@ -143,63 +156,108 @@ describe('Authentication and Authorization', async () => {
       expect(response.status).to.equal(429);
       expect(response.get('Retry-After')).to.exist;
     });
-    it('should refuse resends and email changes without the pending registration cookie', async () => {
+    it('should refuse resends without the pending registration cookie', async () => {
       await registerAndGetPendingCookie('info@libretexts.org');
 
       const resend = await request(server).post('/api/v1/auth/resend-verification');
       expect(resend.status).to.equal(401);
-
-      const change = await request(server)
-        .post('/api/v1/auth/registration-email')
-        .send({ new_email: 'attacker@libretexts.org', password: 'ThisIsASuperStrongPassword!' });
-      expect(change.status).to.equal(401);
-      const user = await User.findOne({ where: { email: 'info@libretexts.org' } });
-      expect(user).to.exist;
     });
-    it('should refuse an email change with the cookie but the wrong password', async () => {
-      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
-
-      const change = await request(server)
-        .post('/api/v1/auth/registration-email')
-        .set('Cookie', cookie)
-        .send({ new_email: 'attacker@libretexts.org', password: 'NotTheOwnersPassword!123' });
-      expect(change.status).to.equal(401);
-      const user = await User.findOne({ where: { email: 'info@libretexts.org' } });
-      expect(user).to.exist;
-    });
-    it('should change the email on an unverified registration and void the old code', async () => {
-      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
-      const oldVerification = await EmailVerification.findOne({ where: { email: 'info@libretexts.org' } });
-      expect(oldVerification).to.exist;
+    it('should report a pending registration address as available', async () => {
+      await registerAndGetPendingCookie('info@libretexts.org');
 
       const response = await request(server)
-        .post('/api/v1/auth/registration-email')
-        .set('Cookie', cookie)
-        .send({ new_email: 'Jordan@LibreTexts.org', password: 'ThisIsASuperStrongPassword!' });
+        .post('/api/v1/auth/check-email')
+        .send({ email: 'info@libretexts.org' });
+      expect(response.body?.data?.available).to.equal(true);
+    });
+    it('should let anyone register over a pending registration and retire the old cookie', async () => {
+      const oldCookie = await registerAndGetPendingCookie('info@libretexts.org');
+      const original = await User.findOne({ where: { email: 'info@libretexts.org' } });
+      await expireResendCooldown('info@libretexts.org');
 
-      expect(response.status).to.equal(200);
-      expect(response.body?.data?.email).to.equal('jordan@libretexts.org');
-      const user = await User.findOne({ where: { email: 'jordan@libretexts.org' } });
-      expect(user).to.exist;
-      const verifications = await EmailVerification.findAll({ where: { user_id: user!.uuid } });
-      expect(verifications).to.have.length(1);
-      expect(verifications[0].email).to.equal('jordan@libretexts.org');
+      const newCookie = await registerAndGetPendingCookie('info@libretexts.org');
+      const replaced = await User.findOne({ where: { email: 'info@libretexts.org' } });
+      expect(replaced?.uuid).to.equal(original?.uuid);
 
-      const staleVerify = await request(server)
+      const stale = await request(server)
+        .get('/api/v1/auth/pending-registration')
+        .set('Cookie', oldCookie);
+      expect(stale.status).to.equal(404);
+      const fresh = await request(server)
+        .get('/api/v1/auth/pending-registration')
+        .set('Cookie', newCookie);
+      expect(fresh.status).to.equal(200);
+    });
+    it('should refuse to register over a pending registration inside the resend cooldown', async () => {
+      await registerAndGetPendingCookie('info@libretexts.org');
+      const firstCode = await codeFor('info@libretexts.org');
+
+      const response = await request(server)
+        .post('/api/v1/auth/register')
+        .send({ email: 'info@libretexts.org', password: 'ADifferentStrongPassword!9' });
+      expect(response.status).to.equal(429);
+      expect(await codeFor('info@libretexts.org')).to.equal(firstCode);
+    });
+    it('should refuse to register over a verified account', async () => {
+      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
+      const verified = await request(server)
         .post('/api/v1/auth/verify-email')
-        .send({ email: 'info@libretexts.org', code: oldVerification!.code });
-      expect(staleVerify.status).to.equal(400);
-      expect(staleVerify.get('Set-Cookie')).to.not.exist;
+        .set('Cookie', cookie)
+        .send({ email: 'info@libretexts.org', code: await codeFor('info@libretexts.org') });
+      expect(verified.status).to.equal(200);
+
+      const response = await request(server)
+        .post('/api/v1/auth/register')
+        .send({ email: 'info@libretexts.org', password: 'ADifferentStrongPassword!9' });
+      expect(response.status).to.equal(409);
+    });
+    it('should not let anyone register over an admin-disabled account', async () => {
+      await registerAndGetPendingCookie('info@libretexts.org');
+      await User.update(
+        { disabled_reason: 'spam', disabled_date: new Date() },
+        { where: { email: 'info@libretexts.org' } },
+      );
+      await expireResendCooldown('info@libretexts.org');
+
+      const response = await request(server)
+        .post('/api/v1/auth/register')
+        .send({ email: 'info@libretexts.org', password: 'ADifferentStrongPassword!9' });
+      expect(response.status).to.equal(409);
+    });
+    it('should not let an earlier browser redeem a code from a later registration', async () => {
+      const victimCookie = await registerAndGetPendingCookie('info@libretexts.org');
+      await expireResendCooldown('info@libretexts.org');
+      await registerAndGetPendingCookie('info@libretexts.org');
+      const code = await codeFor('info@libretexts.org');
+
+      const response = await request(server)
+        .post('/api/v1/auth/verify-email')
+        .set('Cookie', victimCookie)
+        .send({ email: 'info@libretexts.org', code });
+      expect(response.status).to.equal(401);
+      expect(response.get('Set-Cookie')).to.not.exist;
+      // Rejected before the code is checked, so the inbox owner can still use it.
+      expect(await codeFor('info@libretexts.org')).to.equal(code);
+    });
+    it('should refuse to verify without the pending registration cookie', async () => {
+      await registerAndGetPendingCookie('info@libretexts.org');
+
+      const response = await request(server)
+        .post('/api/v1/auth/verify-email')
+        .send({ email: 'info@libretexts.org', code: await codeFor('info@libretexts.org') });
+      expect(response.status).to.equal(401);
     });
     it('should reject a code sent to an address the account no longer uses', async () => {
-      const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org' });
+      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
+      const user1 = await User.findOne({ where: { email: 'info@libretexts.org' } });
       const verifyCode = await new EmailVerificationController().createVerification(
-        user1.uuid,
+        user1!.uuid,
         'old@libretexts.org',
       );
 
       const response = await request(server)
         .post('/api/v1/auth/verify-email')
+        .set('Cookie', cookie)
         .send({ email: 'old@libretexts.org', code: verifyCode });
       expect(response.status).to.equal(400);
     });
@@ -221,6 +279,9 @@ describe('Authentication and Authorization', async () => {
         .send({ email: '  Info.User@LibreTexts.ORG ', password: 'ThisIsASuperStrongPassword!' });
 
       expect(response.status).to.equal(201);
+      const cookie = (response.get('Set-Cookie') ?? [])
+        .find((c: string) => c.startsWith('one_pending_registration='))!
+        .split(';')[0];
       const uuid = response.body?.data?.uuid;
       expect(uuid).to.exist;
 
@@ -234,6 +295,7 @@ describe('Authentication and Authorization', async () => {
       // they typed on the registration screen.
       const verifyResponse = await request(server)
         .post('/api/v1/auth/verify-email')
+        .set('Cookie', cookie)
         .send({ email: 'INFO.USER@libretexts.org', code: emailVerify1?.get('code') });
 
       expect(verifyResponse.status).to.equal(200);
@@ -270,37 +332,26 @@ describe('Authentication and Authorization', async () => {
       });
     });
     it('should verify email using code and login', async () => {
-      const user1 = await User.create({
-        uuid: uuidv4(),
-        email: 'info@libretexts.org',
-      });
-      const verifyCode = await new EmailVerificationController().createVerification(
-        user1.get('uuid'),
-        user1.get('email'),
-      );
+      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
+      const user1 = await User.findOne({ where: { email: 'info@libretexts.org' } });
 
       const response = await request(server)
         .post('/api/v1/auth/verify-email')
-        .send({ email: 'info@libretexts.org', code: verifyCode });
+        .set('Cookie', cookie)
+        .send({ email: 'info@libretexts.org', code: await codeFor('info@libretexts.org') });
 
       expect(response.status).to.equal(200);
-      expect(response.body?.data).to.deep.equal({ uuid: user1.uuid });
+      expect(response.body?.data).to.deep.equal({ uuid: user1!.uuid });
       expect(response.get('Set-Cookie')).to.be.an('array').with.length(2);
       expect(response.get('Set-Cookie')[0]).to.contain('one_access=');
       expect(response.get('Set-Cookie')[1]).to.contain('one_signed=');
     });
     it('should fail to verify with incorrect code', async () => {
-      const user1 = await User.create({
-        uuid: uuidv4(),
-        email: 'info@libretexts.org',
-      });
-      await new EmailVerificationController().createVerification(
-        user1.get('uuid'),
-        user1.get('email'),
-      );
+      const cookie = await registerAndGetPendingCookie('info@libretexts.org');
 
       const response = await request(server)
         .post('/api/v1/auth/verify-email')
+        .set('Cookie', cookie)
         .send({ email: 'info@libretexts.org', code: 101101 });
 
       expect(response.status).to.equal(400);

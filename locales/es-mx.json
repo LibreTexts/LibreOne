@@ -90,8 +90,6 @@
     "resend": "Reenviar código",
     "resend_wait": "Reenviar código ({seconds}s)",
     "change_email": "Cambiar correo",
-    "change_email_submit": "Enviar un código nuevo",
-    "change_email_password_wrong": "Esa contraseña no coincide con esta cuenta.",
     "digit": "Dígito {n} de 6"
   },
   "complete_registration_name": {

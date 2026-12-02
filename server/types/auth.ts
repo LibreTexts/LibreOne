@@ -25,11 +25,6 @@ export type CheckEmailBody = {
   email: string;
 };
 
-export type ChangeRegistrationEmailBody = {
-  new_email: string;
-  password: string;
-};
-
 export type VerifyEmailBody = {
   email: string;
   code: number;
