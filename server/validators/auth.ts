@@ -18,11 +18,6 @@ export const checkEmailSchema = joi.object({
   email: emailValidator.required(),
 });
 
-export const changeRegistrationEmailSchema = joi.object({
-  new_email: emailValidator.required(),
-  password: joi.string().max(255).required(),
-});
-
 export const externalProvisionUserSchema = joi.object({
   clientName: joi.string().required(),
   profileId: joi.string().required(),

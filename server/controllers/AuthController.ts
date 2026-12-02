@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { v4 as uuidv4, validate as validateUUID } from 'uuid';
 import bcrypt from 'bcryptjs';
 import {
@@ -31,7 +31,6 @@ import type { CookieOptions, Request, Response } from 'express';
 import type {
   RegisterBody,
   CheckEmailBody,
-  ChangeRegistrationEmailBody,
   VerifyEmailBody,
   CompleteLoginQuery,
   InitLoginQuery,
@@ -491,7 +490,7 @@ export class AuthController {
     const existing = await User.findOne({ where: { email } });
     return res.send({
       data: {
-        available: !existing,
+        available: !existing || AuthController.isPendingRegistrant(existing),
       },
     });
   }
@@ -523,30 +522,48 @@ export class AuthController {
         organizationId = foundOrg.id;
       }
 
-      const existing = await User.findOne({ where: { email: props.email } });
-      if (existing) {
+      const existing = await User.unscoped().findOne({ where: { email: props.email } });
+      if (existing && !AuthController.isPendingRegistrant(existing)) {
         return errors.conflict(res);
+      }
+      // An unverified registration does not own its address: anyone may start over on it.
+      if (existing) {
+        const retryAfter = await this.verificationRetryAfterSeconds(existing.uuid);
+        if (retryAfter > 0) {
+          return errors.tooManyRequests(res, retryAfter, 'Please wait before requesting another code.');
+        }
       }
 
       const hashed = await bcrypt.hash(props.password, 10);
-      const newUser = await User.create({
-        uuid: uuidv4(),
-        email: props.email,
+      const profile = {
         password: hashed,
         first_name: props.first_name?.trim() || DEFAULT_FIRST_NAME,
         last_name: props.last_name?.trim() || DEFAULT_LAST_NAME,
-        ...(props.user_type && { user_type: props.user_type }),
-        ...(props.lang && { lang: props.lang }),
-        ...(props.time_zone && { time_zone: props.time_zone }),
-        disabled: true,
-        expired: false,
-        legacy: false,
+        user_type: props.user_type ?? null,
+        // Missing values fall back to the column defaults, also when replacing an attempt.
+        lang: props.lang ?? User.getAttributes().lang.defaultValue,
+        time_zone: props.time_zone ?? User.getAttributes().time_zone.defaultValue,
         ip_address: ip,
-        verify_status: 'not_attempted',
-        registration_type: 'self',
-      });
+      };
+      let newUser: User;
+      if (existing) {
+        // Updated in place: many tables reference users without a declared onDelete.
+        newUser = await existing.update(profile);
+        await UserOrganization.destroy({ where: { user_id: newUser.uuid } });
+      } else {
+        newUser = await User.create({
+          uuid: uuidv4(),
+          email: props.email,
+          ...profile,
+          disabled: true,
+          expired: false,
+          legacy: false,
+          verify_status: 'not_attempted',
+          registration_type: 'self',
+        });
+      }
       // Set before sending mail so a failed send still lets this browser resume and resend.
-      await this.attachPendingRegistrationCookie(res, newUser.uuid);
+      await this.attachPendingRegistrationCookie(res, newUser.uuid, hashed);
 
       if (organizationId) {
         await UserOrganization.create({
@@ -555,15 +572,14 @@ export class AuthController {
         });
       }
 
-      if (props.mktg_email_opt_in) {
-        await recordConsentChange({
-          user: newUser,
-          newValue: true,
-          source: 'REGISTRATION',
-          reason: 'INITIAL_REGISTRATION',
-          actorUserUuid: newUser.uuid,
-        });
-      }
+      // No-op when unchanged, so this also clears a previous attempt's opt-in.
+      await recordConsentChange({
+        user: newUser,
+        newValue: Boolean(props.mktg_email_opt_in),
+        source: 'REGISTRATION',
+        reason: 'INITIAL_REGISTRATION',
+        actorUserUuid: newUser.uuid,
+      });
 
       await this.issueVerificationEmail(newUser.uuid, props.email);
 
@@ -606,44 +622,6 @@ export class AuthController {
   }
 
   /**
-   * Corrects the email on an unverified registration and sends a new code.
-   * Only accounts that have not finished registration can use this.
-   */
-  public async changeRegistrationEmail(req: Request, res: Response): Promise<Response> {
-    const { new_email: newEmail, password } = req.body as ChangeRegistrationEmailBody;
-    const foundUser = await this.findPendingRegistrant(req);
-    // The cookie alone is not enough: anyone later on the same browser would hold it too.
-    if (!foundUser?.password || !(await bcrypt.compare(password, foundUser.password))) {
-      return errors.unauthorized(res);
-    }
-    if (foundUser.email === newEmail) {
-      return errors.badRequest(res, 'Enter a different email address.');
-    }
-
-    const taken = await User.findOne({ where: { email: newEmail } });
-    if (taken) {
-      return errors.conflict(res);
-    }
-
-    try {
-      foundUser.email = newEmail;
-      await foundUser.save();
-      await this.issueVerificationEmail(foundUser.uuid, foundUser.email);
-    } catch (e) {
-      if (e instanceof UniqueConstraintError) {
-        return errors.conflict(res);
-      }
-      throw e;
-    }
-
-    return res.send({
-      data: {
-        email: foundUser.email,
-      },
-    });
-  }
-
-  /**
    * Returns the email of the unverified registration started in this browser, so the
    * verify step survives a reload or a failed send.
    */
@@ -663,8 +641,11 @@ export class AuthController {
    * Proves the browser that called `register` is the one asking to resend or change the
    * email, without opening a session before the address is verified.
    */
-  private async attachPendingRegistrationCookie(res: Response, uuid: string): Promise<void> {
-    const token = await new SignJWT({ purpose: PENDING_REGISTRATION_PURPOSE })
+  private async attachPendingRegistrationCookie(res: Response, uuid: string, passwordHash: string): Promise<void> {
+    const token = await new SignJWT({
+      purpose: PENDING_REGISTRATION_PURPOSE,
+      pwf: AuthController.passwordFingerprint(passwordHash),
+    })
       .setSubject(uuid)
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
@@ -695,13 +676,32 @@ export class AuthController {
         return null;
       }
       const foundUser = await User.unscoped().findOne({ where: { uuid: payload.sub } });
-      if (!foundUser || foundUser.registration_complete || !foundUser.disabled) {
+      if (!foundUser || !AuthController.isPendingRegistrant(foundUser)) {
+        return null;
+      }
+      // Re-registering rehashes the password, which retires every earlier browser's cookie.
+      if (!foundUser.password || payload.pwf !== AuthController.passwordFingerprint(foundUser.password)) {
         return null;
       }
       return foundUser;
     } catch {
       return null;
     }
+  }
+
+  /** A self-registration whose address has not been verified yet. It holds no claim on the email. */
+  private static isPendingRegistrant(user: User): boolean {
+    return user.disabled === true
+      && !user.registration_complete
+      && user.registration_type === 'self'
+      && !user.external_subject_id
+      // Set only by an admin disable, which re-registering must not undo.
+      && !user.disabled_date;
+  }
+
+  /** Short digest of the bcrypt hash: changes on every rehash and reveals nothing usable. */
+  private static passwordFingerprint(passwordHash: string): string {
+    return createHash('sha256').update(passwordHash).digest('hex').slice(0, 16);
   }
 
   private async verificationRetryAfterSeconds(userId: string): Promise<number> {
@@ -748,8 +748,16 @@ export class AuthController {
   public async verifyRegistrationEmail(req: Request, res: Response): Promise<Response> {
     const { email, code } = req.body as VerifyEmailBody;
 
+    // Checked first so a request from the wrong browser does not burn the code.
+    const pending = await this.findPendingRegistrant(req);
+    if (!pending) {
+      // 401, not 400: the client sends the user back to start over instead of blaming the code.
+      return errors.unauthorized(res);
+    }
+
     const foundVerification = await new EmailVerificationController().checkVerification(email, code);
-    if (!foundVerification || !foundVerification.uuid) {
+    // The code must belong to the attempt this browser started, or a later re-register could hand it over.
+    if (!foundVerification || foundVerification.uuid !== pending.uuid) {
       return errors.badRequest(res);
     }
 
@@ -1110,6 +1118,16 @@ export class AuthController {
         block: true,
         ssoEnabled: false,
         message: 'Sorry, we couldn\'t find a LibreOne account associated with that username. Please <a href="https://commons.libretexts.org/support/contact">submit a support ticket</a> for assistance.',
+        links: {},
+      });
+    }
+
+    if (AuthController.isPendingRegistrant(foundUser)) {
+      return res.send({
+        interrupt: true,
+        block: true,
+        ssoEnabled: false,
+        message: `You haven't finished registering with this email. Please <a href="${getProductionURL()}/register">start registration again</a>.`,
         links: {},
       });
     }

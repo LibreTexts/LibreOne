@@ -101,8 +101,6 @@
     "resend": "Resend code",
     "resend_wait": "Resend code ({seconds}s)",
     "change_email": "Change email",
-    "change_email_submit": "Send a new code",
-    "change_email_password_wrong": "That password does not match this account.",
     "digit": "Digit {n} of 6"
   },
   "complete_registration_name": {

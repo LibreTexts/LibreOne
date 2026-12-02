@@ -28,7 +28,7 @@
   <VerifyEmail
     v-else
     :email="account.email"
-    @email-changed="account.email = $event"
+    @change-email="onBack"
   />
 </template>
 
@@ -130,10 +130,12 @@
       stage.value = 'verify';
     } catch (error) {
       creating.value = false;
+      // 429: this address was registered under a minute ago, likely by this browser.
+      if (error instanceof AxiosError && error.response?.status === 429
+        && await resumePendingRegistration(account.email)) {
+        return;
+      }
       if (error instanceof AxiosError && error.response?.status === 409) {
-        if (await resumePendingRegistration(account.email)) {
-          return;
-        }
         emailTaken.value = true;
         account.password = '';
         stage.value = 'account';
