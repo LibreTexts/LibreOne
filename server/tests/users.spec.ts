@@ -1880,6 +1880,26 @@ describe('Users', async () => {
         expect(getStub.firstCall.args[1]?.headers).to.deep.equal({ Authorization: `Bearer ${jwt}` });
         s3Mock.restore();
       });
+      it('should extract a Microsoft access token from a base64 serialized object', async () => {
+        const s3Mock = mockClient(S3Client).on(PutObjectCommand).resolves({ $metadata: { httpStatusCode: 200 } });
+        const getStub = sinon.stub(axios, 'get').resolves({ data: testImage() });
+        const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org', avatar_source: 'idp' });
+        const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2ln';
+        // Mimics a Java-serialized token object: header, class name, TC_STRING + 2-byte length + token, end markers ("xp")
+        const length = Buffer.alloc(2);
+        length.writeUInt16BE(jwt.length);
+        const serialized = Buffer.concat([
+          Buffer.from('aced0005737200', 'hex'),
+          Buffer.from('com.nimbusds.oauth2.sdk.token.BearerAccessToken'),
+          Buffer.from('74', 'hex'),
+          length,
+          Buffer.from(jwt),
+          Buffer.from('7870', 'hex'),
+        ]);
+        await syncIdPAvatar(user1, 'MicrosoftActiveDirectory', undefined, serialized.toString('base64'));
+        expect(getStub.firstCall.args[1]?.headers).to.deep.equal({ Authorization: `Bearer ${jwt}` });
+        s3Mock.restore();
+      });
       it('should request a 500px Google photo', async () => {
         const s3Mock = mockClient(S3Client).on(PutObjectCommand).resolves({ $metadata: { httpStatusCode: 200 } });
         const getStub = sinon.stub(axios, 'get').resolves({ data: testImage() });

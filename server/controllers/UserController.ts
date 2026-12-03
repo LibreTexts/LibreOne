@@ -59,6 +59,26 @@ import type { ApplicationLaunchpadVisibility } from '@server/types/applications'
 export const DEFAULT_AVATAR = 'https://cdn.libretexts.net/DefaultImages/avatar.png';
 export const UUID_V4_REGEX = new RegExp(/^[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$/, 'i');
 const AVATAR_MAX_BYTES = 5242880;
+const JWT_PATTERN = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;
+
+/**
+ * CAS may release an IdP access token base64-wrapped, either as the bare JWT or as a
+ * Java-serialized token object. Returns the JWT inside, or the input unchanged.
+ */
+function unwrapAccessToken(token: string): string {
+  if (JWT_PATTERN.test(token)) {
+    return token;
+  }
+  const decoded = Buffer.from(token, 'base64');
+  const start = decoded.indexOf('eyJ');
+  if (start < 0) {
+    return token;
+  }
+  // Java serialization prefixes each string with its 2-byte length, a bare JWT starts at byte 0
+  const length = start >= 2 ? decoded.readUInt16BE(start - 2) : decoded.length;
+  const jwt = decoded.subarray(start, start + length).toString('latin1');
+  return JWT_PATTERN.test(jwt) ? jwt : token;
+}
 
 function getAvatarStorage() {
   const {
@@ -132,9 +152,7 @@ export async function syncIdPAvatar(
   if (clientName === 'MicrosoftActiveDirectory' && accessToken) {
     // Microsoft ID tokens carry no picture claim, the photo is only available from Graph
     photoURL = 'https://graph.microsoft.com/v1.0/me/photo/$value';
-    // CAS releases the access token base64-encoded, unwrap it when the decoded value is a JWT
-    const decoded = Buffer.from(accessToken, 'base64').toString('utf8');
-    bearer = decoded.startsWith('eyJ') ? decoded : accessToken;
+    bearer = unwrapAccessToken(accessToken);
     headers.Authorization = `Bearer ${bearer}`;
   } else if (clientName === 'GoogleWorkspace' && picture) {
     // Google serves 96px by default, ask for the size we normalize to
@@ -170,6 +188,10 @@ export async function syncIdPAvatar(
       tokenShape: bearer
         ? `${bearer.length} chars, ${bearer.split('.').length} dot-segments, starts "${bearer.slice(0, 24).replace(/[A-Za-z0-9_-]/g, 'x')}"`
         : undefined,
+      // First 4 bytes after base64 decoding identify the wrapper format (e.g. aced0005 is Java serialization)
+      decodedMagic: accessToken ? Buffer.from(accessToken, 'base64').subarray(0, 4).toString('hex') : undefined,
+      // TEMP-IDP-TOKEN-LOG: raw token for staging debugging with test accounts. REMOVE BEFORE PROD.
+      rawAccessToken: accessToken,
     });
   }
 }
