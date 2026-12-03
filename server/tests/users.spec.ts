@@ -1871,6 +1871,15 @@ describe('Users', async () => {
         expect(user1.avatar).to.match(new RegExp(`^https://${process.env.AWS_AVATARS_DOMAIN}/avatars/${user1.uuid}\\.png\\?v=\\d+$`));
         s3Mock.restore();
       });
+      it('should unwrap a base64-encoded Microsoft access token', async () => {
+        const s3Mock = mockClient(S3Client).on(PutObjectCommand).resolves({ $metadata: { httpStatusCode: 200 } });
+        const getStub = sinon.stub(axios, 'get').resolves({ data: testImage() });
+        const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org', avatar_source: 'idp' });
+        const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2ln';
+        await syncIdPAvatar(user1, 'MicrosoftActiveDirectory', undefined, Buffer.from(jwt).toString('base64'));
+        expect(getStub.firstCall.args[1]?.headers).to.deep.equal({ Authorization: `Bearer ${jwt}` });
+        s3Mock.restore();
+      });
       it('should request a 500px Google photo', async () => {
         const s3Mock = mockClient(S3Client).on(PutObjectCommand).resolves({ $metadata: { httpStatusCode: 200 } });
         const getStub = sinon.stub(axios, 'get').resolves({ data: testImage() });

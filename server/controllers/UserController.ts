@@ -127,11 +127,15 @@ export async function syncIdPAvatar(
   }
 
   let photoURL: string | null = null;
+  let bearer: string | null = null;
   const headers: Record<string, string> = {};
   if (clientName === 'MicrosoftActiveDirectory' && accessToken) {
     // Microsoft ID tokens carry no picture claim, the photo is only available from Graph
     photoURL = 'https://graph.microsoft.com/v1.0/me/photo/$value';
-    headers.Authorization = `Bearer ${accessToken}`;
+    // CAS releases the access token base64-encoded, unwrap it when the decoded value is a JWT
+    const decoded = Buffer.from(accessToken, 'base64').toString('utf8');
+    bearer = decoded.startsWith('eyJ') ? decoded : accessToken;
+    headers.Authorization = `Bearer ${bearer}`;
   } else if (clientName === 'GoogleWorkspace' && picture) {
     // Google serves 96px by default, ask for the size we normalize to
     photoURL = picture.replace(/=s\d+-c$/, '=s500-c');
@@ -163,8 +167,8 @@ export async function syncIdPAvatar(
       error: err instanceof Error ? err.message : String(err),
       response: response?.data ? Buffer.from(response.data as ArrayBuffer).toString('utf8').slice(0, 500) : undefined,
       // Token format with letters and digits masked, so a malformed token is diagnosable without logging it
-      tokenShape: accessToken
-        ? `${accessToken.length} chars, ${accessToken.split('.').length} dot-segments, starts "${accessToken.slice(0, 24).replace(/[A-Za-z0-9_-]/g, 'x')}"`
+      tokenShape: bearer
+        ? `${bearer.length} chars, ${bearer.split('.').length} dot-segments, starts "${bearer.slice(0, 24).replace(/[A-Za-z0-9_-]/g, 'x')}"`
         : undefined,
     });
   }
