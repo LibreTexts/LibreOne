@@ -150,17 +150,18 @@ export async function syncIdPAvatar(
     const avatar = await storeAvatar(user, Buffer.from(photoRes.data));
     await user.update({ avatar });
   } catch (err) {
-    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-    if (status === 404) {
+    const response = axios.isAxiosError(err) ? err.response : undefined;
+    if (response?.status === 404) {
       return; // IdP account has no photo
     }
-    // Log only the message, the axios error object holds the bearer token in its config
+    // Log only the message and response body, the axios error object holds the bearer token in its config
     console.warn({
       msg: 'Failed to sync avatar from external identity provider.',
       uuid: user.uuid,
       clientName,
-      status,
+      status: response?.status,
       error: err instanceof Error ? err.message : String(err),
+      response: response?.data ? Buffer.from(response.data as ArrayBuffer).toString('utf8').slice(0, 500) : undefined,
     });
   }
 }
