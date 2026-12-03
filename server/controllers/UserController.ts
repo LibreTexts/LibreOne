@@ -162,6 +162,10 @@ export async function syncIdPAvatar(
       status: response?.status,
       error: err instanceof Error ? err.message : String(err),
       response: response?.data ? Buffer.from(response.data as ArrayBuffer).toString('utf8').slice(0, 500) : undefined,
+      // Token format with letters and digits masked, so a malformed token is diagnosable without logging it
+      tokenShape: accessToken
+        ? `${accessToken.length} chars, ${accessToken.split('.').length} dot-segments, starts "${accessToken.slice(0, 24).replace(/[A-Za-z0-9_-]/g, 'x')}"`
+        : undefined,
     });
   }
 }
