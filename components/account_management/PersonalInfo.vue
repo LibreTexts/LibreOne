@@ -34,6 +34,20 @@
             >
               <span>{{ $t("profile.uploadavatar") }}</span>
             </ThemedButton>
+            <ThemedButton
+              v-if="pageContext.user?.avatar_source === 'upload'"
+              small
+              variant="outlined"
+              @click="handleResetAvatar"
+              class="mt-1 ml-2"
+              :aria-describedby="pageContext.user?.external_subject_id ? 'avatar-reset-note' : undefined"
+            >
+              <span>
+                {{ pageContext.user?.external_subject_id
+                  ? $t("profile.resetavatar_idp")
+                  : $t("profile.resetavatar_default") }}
+              </span>
+            </ThemedButton>
             <span
               class="ml-2 mt-1 text-sm text-slate-500"
               v-if="fileToUploadName"
@@ -41,6 +55,13 @@
               {{ fileToUploadName }}
             </span>
           </div>
+          <p
+            v-if="pageContext.user?.avatar_source === 'upload' && pageContext.user?.external_subject_id"
+            id="avatar-reset-note"
+            class="mt-1 text-sm text-slate-500"
+          >
+            {{ $t("profile.resetavatar_idp_note") }}
+          </p>
         </div>
         <ThemedInput
           id="first_name_input"
@@ -181,6 +202,21 @@
     const target = e.target as HTMLInputElement;
     if (target.files) {
       fileToUploadName.value = target.files[0].name;
+    }
+  }
+
+  async function handleResetAvatar(e: Event) {
+    e.preventDefault();
+    if (!pageContext.user?.uuid) return;
+    try {
+      isLoading.value = true;
+      await axios.delete(`/users/${pageContext.user.uuid}/avatar`);
+      emit('data-updated');
+    } catch (error) {
+      console.error(error);
+      emit('set-unknown-error', true);
+    } finally {
+      isLoading.value = false;
     }
   }
 

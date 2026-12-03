@@ -2,7 +2,8 @@ import type { NextFunction, Request, Response } from 'express';
 import { Op, Sequelize, Transaction, type ProjectionAlias, type WhereOptions } from 'sequelize';
 import multer from 'multer';
 import sharp from 'sharp';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import axios from 'axios';
 import bcrypt from 'bcryptjs';
 import errors from '../errors';
 import { AccessRequestController } from './AccessRequestController';
@@ -57,6 +58,112 @@ import type { ApplicationLaunchpadVisibility } from '@server/types/applications'
 
 export const DEFAULT_AVATAR = 'https://cdn.libretexts.net/DefaultImages/avatar.png';
 export const UUID_V4_REGEX = new RegExp(/^[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$/, 'i');
+const AVATAR_MAX_BYTES = 5242880;
+
+function getAvatarStorage() {
+  const {
+    AWS_AVATARS_DOMAIN: domain,
+    AWS_AVATARS_ACCESS_KEY: accessKeyId,
+    AWS_AVATARS_SECRET_KEY: secretAccessKey,
+    AWS_AVATARS_BUCKET: bucket,
+    AWS_AVATARS_REGION: region,
+  } = process.env;
+  if (!domain || !accessKeyId || !secretAccessKey || !bucket || !region) {
+    throw new Error('Required environment variables for avatar storage are missing.');
+  }
+  return {
+    domain,
+    bucket,
+    client: new S3Client({ credentials: { accessKeyId, secretAccessKey }, region }),
+  };
+}
+
+/**
+ * Normalizes an avatar image, stores it in S3, and returns its CDN URL.
+ *
+ * @param user - User the avatar belongs to.
+ * @param image - Raw image bytes (rejected by sharp if not an image).
+ * @returns The new avatar URL, with a cache-busting version.
+ */
+export async function storeAvatar(user: User, image: Buffer): Promise<string> {
+  const { client, bucket, domain } = getAvatarStorage();
+  const { data, info } = await sharp(image).resize({
+    width: 500,
+    height: 500,
+  }).toBuffer({ resolveWithObject: true });
+
+  const fileKey = `avatars/${user.uuid}.${info.format}`;
+  const uploadRes = await client.send(new PutObjectCommand({
+    Bucket: bucket,
+    Key: fileKey,
+    Body: data,
+    ContentType: `image/${info.format}`,
+  }));
+  if (uploadRes.$metadata?.httpStatusCode !== 200) {
+    throw new Error(`Avatar upload failed ${user.uuid}`);
+  }
+
+  // Timestamp instead of a counter so a reset never lets an old cached URL come back
+  return `https://${domain}/${fileKey}?v=${Date.now()}`;
+}
+
+/**
+ * Refreshes a User's avatar from their external IdP, only if they still use the IdP photo.
+ * Failures are logged and leave the current avatar in place. Does not emit events.
+ *
+ * @param user - User who just signed in via the IdP.
+ * @param clientName - CAS client name of the IdP.
+ * @param picture - `picture` claim from the verified ID token (Google).
+ * @param accessToken - IdP access token, used for Microsoft Graph.
+ */
+export async function syncIdPAvatar(
+  user: User,
+  clientName: string,
+  picture?: string,
+  accessToken?: string | null,
+): Promise<void> {
+  if (user.avatar_source !== 'idp') {
+    return;
+  }
+
+  let photoURL: string | null = null;
+  const headers: Record<string, string> = {};
+  if (clientName === 'MicrosoftActiveDirectory' && accessToken) {
+    // Microsoft ID tokens carry no picture claim, the photo is only available from Graph
+    photoURL = 'https://graph.microsoft.com/v1.0/me/photo/$value';
+    headers.Authorization = `Bearer ${accessToken}`;
+  } else if (clientName === 'GoogleWorkspace' && picture) {
+    // Google serves 96px by default, ask for the size we normalize to
+    photoURL = picture.replace(/=s\d+-c$/, '=s500-c');
+  }
+  if (!photoURL) {
+    return;
+  }
+
+  try {
+    const photoRes = await axios.get<ArrayBuffer>(photoURL, {
+      headers,
+      responseType: 'arraybuffer',
+      timeout: 5000,
+      maxContentLength: AVATAR_MAX_BYTES,
+    });
+    const avatar = await storeAvatar(user, Buffer.from(photoRes.data));
+    await user.update({ avatar });
+  } catch (err) {
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+    if (status === 404) {
+      return; // IdP account has no photo
+    }
+    // Log only the message, the axios error object holds the bearer token in its config
+    console.warn({
+      msg: 'Failed to sync avatar from external identity provider.',
+      uuid: user.uuid,
+      clientName,
+      status,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 
 /** Columns that may be used to sort the user list. Never interpolate raw input here. */
 const USER_SORT_COLUMNS: Record<string, string> = {
@@ -156,7 +263,7 @@ export class UserController {
       },
       limits: {
         files: 1,
-        fileSize: 5242880,
+        fileSize: AVATAR_MAX_BYTES,
       },
     }).single('avatarFile');
     return avatarUploadConfig(req, res, (err) => {
@@ -1015,17 +1122,6 @@ export class UserController {
   }
 
   public async updateUserAvatar(req: Request, res: Response): Promise<Response> {
-    if (
-      !process.env.AWS_AVATARS_DOMAIN
-      || !process.env.AWS_AVATARS_ACCESS_KEY
-      || !process.env.AWS_AVATARS_SECRET_KEY
-      || !process.env.AWS_AVATARS_BUCKET
-      || !process.env.AWS_AVATARS_REGION
-    ) {
-      console.error('Required environment variables for avatar uploads are missing.');
-      return errors.internalServerError(res);
-    }
-
     const { uuid } = req.params as UserUUIDParams;
 
     const foundUser = await User.findOne({ where: { uuid } });
@@ -1038,50 +1134,56 @@ export class UserController {
       return errors.badRequest(res);
     }
 
-    const fileExtension = avatarFile.mimetype?.split('/')[1];
-    const fileKey = `avatars/${uuid}.${fileExtension}`;
-    let avatarVersion = 1;
-    if (foundUser.avatar?.includes(process.env.AWS_AVATARS_DOMAIN)) {
-      const avatarSplit = foundUser.avatar.split('?v=');
-      if (avatarSplit?.length > 1) {
-        const currAvatarVersion = Number.parseInt(avatarSplit[1]);
-        if (!Number.isNaN(currAvatarVersion)) {
-          avatarVersion = currAvatarVersion + 1;
-        }
-      }
-    }
-    const normalized = await sharp(avatarFile.buffer).resize({
-      width: 500,
-      height: 500,
-    }).toBuffer();
+    const avatarURL = await storeAvatar(foundUser, avatarFile.buffer);
+    const updated = await foundUser.update({ avatar: avatarURL, avatar_source: 'upload' });
 
-    const storageClient = new S3Client({
-      credentials: {
-        accessKeyId: process.env.AWS_AVATARS_ACCESS_KEY,
-        secretAccessKey: process.env.AWS_AVATARS_SECRET_KEY,
-      },
-      region: process.env.AWS_AVATARS_REGION,
-    });
-    const uploadCommand = new PutObjectCommand({
-      Bucket: process.env.AWS_AVATARS_BUCKET,
-      Key: fileKey,
-      Body: normalized,
-      ContentType: avatarFile.mimetype,
-    });
-    const uploadRes = await storageClient.send(uploadCommand);
-    if (uploadRes.$metadata?.httpStatusCode !== 200) {
-      throw new Error(`Avatar upload failed ${uuid}`);
-    }
-
-    const avatarURL = `https://${process.env.AWS_AVATARS_DOMAIN}/${fileKey}?v=${avatarVersion}`;
-    const updated = await foundUser.update({ avatar: avatarURL });
-
-    EventSubscriberEmitter.emit('user:updated', updated.get({ plain: true }))
+    EventSubscriberEmitter.emit('user:updated', updated.get({ plain: true }));
 
     return res.send({
       data: {
         uuid: foundUser.uuid,
         avatar: avatarURL,
+        avatar_source: updated.avatar_source,
+      },
+    });
+  }
+
+  /**
+   * Resets a User's avatar to the default and deletes their stored image. Users linked to an
+   * external IdP go back to their IdP photo, which is fetched again on their next sign-in.
+   *
+   * @param req - Incoming API request.
+   * @param res - Outgoing API response.
+   * @returns The fulfilled API response.
+   */
+  public async resetUserAvatar(req: Request, res: Response): Promise<Response> {
+    const { uuid } = req.params as UserUUIDParams;
+
+    const foundUser = await User.findOne({ where: { uuid } });
+    if (!foundUser) {
+      return errors.notFound(res);
+    }
+
+    const { client, bucket, domain } = getAvatarStorage();
+    if (foundUser.avatar?.startsWith(`https://${domain}/avatars/`)) {
+      await client.send(new DeleteObjectCommand({
+        Bucket: bucket,
+        Key: new URL(foundUser.avatar).pathname.slice(1),
+      }));
+    }
+
+    const updated = await foundUser.update({
+      avatar: DEFAULT_AVATAR,
+      avatar_source: foundUser.external_subject_id ? 'idp' : 'default',
+    });
+
+    EventSubscriberEmitter.emit('user:updated', updated.get({ plain: true }));
+
+    return res.send({
+      data: {
+        uuid: foundUser.uuid,
+        avatar: DEFAULT_AVATAR,
+        avatar_source: updated.avatar_source,
       },
     });
   }

@@ -148,6 +148,9 @@
     "lastname": "Last Name",
     "avatar": "Avatar",
     "uploadavatar": "Upload Avatar",
+    "resetavatar_idp": "Reset to Identity Provider Photo",
+    "resetavatar_idp_note": "Your identity provider photo will appear the next time you sign in.",
+    "resetavatar_default": "Reset to Default",
     "personalinfo": "Personal Information",
     "changeemail": "Change in Security Settings"
   },
