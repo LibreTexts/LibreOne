@@ -17,6 +17,7 @@ export type User = {
   legacy: boolean;
   external_idp: string;
   avatar: string;
+  avatar_source: 'idp' | 'upload' | 'default';
   bio_url: string;
   verify_status: string;
   last_password_change: Date;

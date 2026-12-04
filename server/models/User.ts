@@ -123,6 +123,11 @@ export class User extends Model {
   @Column(DataType.STRING)
   declare avatar: string;
 
+  @Default('default')
+  @AllowNull(false)
+  @Column(DataType.ENUM('idp', 'upload', 'default'))
+  declare avatar_source: 'idp' | 'upload' | 'default';
+
   /** TODO: Should this data be brought up this far? */
   @Column(DataType.STRING)
   declare bio_url: string;

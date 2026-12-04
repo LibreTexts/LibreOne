@@ -157,6 +157,11 @@ usersRouter.route('/:uuid/avatar').post(
   validate(UserValidator.uuidParamSchema, 'params'),
   (...args) => controller.avatarUploadHandler(...args),
   catchInternal((req, res) => controller.updateUserAvatar(req, res)),
+).delete(
+  verifyAPIAuthentication,
+  ensureUserResourcePermission(true),
+  validate(UserValidator.uuidParamSchema, 'params'),
+  catchInternal((req, res) => controller.resetUserAvatar(req, res)),
 );
 
 usersRouter.route('/:uuid/email-change-direct').post(
