@@ -40,7 +40,6 @@
               variant="outlined"
               @click="handleResetAvatar"
               class="mt-1 ml-2"
-              :aria-describedby="pageContext.user?.external_subject_id ? 'avatar-reset-note' : undefined"
             >
               <span>
                 {{ pageContext.user?.external_subject_id
@@ -55,13 +54,6 @@
               {{ fileToUploadName }}
             </span>
           </div>
-          <p
-            v-if="pageContext.user?.avatar_source === 'upload' && pageContext.user?.external_subject_id"
-            id="avatar-reset-note"
-            class="mt-1 text-sm text-slate-500"
-          >
-            {{ $t("profile.resetavatar_idp_note") }}
-          </p>
         </div>
         <ThemedInput
           id="first_name_input"
@@ -114,6 +106,13 @@
           :width="50"
           class="mt-1"
         />
+        <p
+          v-if="pageContext.urlParsed?.search?.avatar_reset === 'idp'"
+          role="status"
+          class="mt-1 text-sm text-slate-500"
+        >
+          {{ $t("profile.resetavatar_idp_note") }}
+        </p>
       </div>
 
       <div class="my-4">
@@ -210,7 +209,14 @@
     if (!pageContext.user?.uuid) return;
     try {
       isLoading.value = true;
-      await axios.delete(`/users/${pageContext.user.uuid}/avatar`);
+      const res = await axios.delete(`/users/${pageContext.user.uuid}/avatar`);
+      if (res.data?.data?.avatar_source === 'idp') {
+        // Reload with a flag so the "appears on next sign-in" note shows only right after a reset
+        const url = new URL(window.location.href);
+        url.searchParams.set('avatar_reset', 'idp');
+        window.location.href = url.toString();
+        return;
+      }
       emit('data-updated');
     } catch (error) {
       console.error(error);
