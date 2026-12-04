@@ -59,25 +59,22 @@ import type { ApplicationLaunchpadVisibility } from '@server/types/applications'
 export const DEFAULT_AVATAR = 'https://cdn.libretexts.net/DefaultImages/avatar.png';
 export const UUID_V4_REGEX = new RegExp(/^[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$/, 'i');
 const AVATAR_MAX_BYTES = 5242880;
-const JWT_PATTERN = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;
 
 /**
- * CAS may release an IdP access token base64-wrapped, either as the bare JWT or as a
- * Java-serialized token object. Returns the JWT inside, or the input unchanged.
+ * CAS releases delegated access tokens as base64-encoded token JSON
+ * (`{"access_token": "...", "scope": "...", ...}`). Returns the inner token,
+ * or the input unchanged if it is not in that form.
  */
 function unwrapAccessToken(token: string): string {
-  if (JWT_PATTERN.test(token)) {
-    return token;
+  try {
+    const parsed = JSON.parse(Buffer.from(token, 'base64').toString('utf8'));
+    if (typeof parsed?.access_token === 'string') {
+      return parsed.access_token;
+    }
+  } catch {
+    // Not wrapped, use as-is
   }
-  const decoded = Buffer.from(token, 'base64');
-  const start = decoded.indexOf('eyJ');
-  if (start < 0) {
-    return token;
-  }
-  // Java serialization prefixes each string with its 2-byte length, a bare JWT starts at byte 0
-  const length = start >= 2 ? decoded.readUInt16BE(start - 2) : decoded.length;
-  const jwt = decoded.subarray(start, start + length).toString('latin1');
-  return JWT_PATTERN.test(jwt) ? jwt : token;
+  return token;
 }
 
 function getAvatarStorage() {
@@ -147,13 +144,11 @@ export async function syncIdPAvatar(
   }
 
   let photoURL: string | null = null;
-  let bearer: string | null = null;
   const headers: Record<string, string> = {};
   if (clientName === 'MicrosoftActiveDirectory' && accessToken) {
     // Microsoft ID tokens carry no picture claim, the photo is only available from Graph
     photoURL = 'https://graph.microsoft.com/v1.0/me/photo/$value';
-    bearer = unwrapAccessToken(accessToken);
-    headers.Authorization = `Bearer ${bearer}`;
+    headers.Authorization = `Bearer ${unwrapAccessToken(accessToken)}`;
   } else if (clientName === 'GoogleWorkspace' && picture) {
     // Google serves 96px by default, ask for the size we normalize to
     photoURL = picture.replace(/=s\d+-c$/, '=s500-c');
@@ -184,14 +179,6 @@ export async function syncIdPAvatar(
       status: response?.status,
       error: err instanceof Error ? err.message : String(err),
       response: response?.data ? Buffer.from(response.data as ArrayBuffer).toString('utf8').slice(0, 500) : undefined,
-      // Token format with letters and digits masked, so a malformed token is diagnosable without logging it
-      tokenShape: bearer
-        ? `${bearer.length} chars, ${bearer.split('.').length} dot-segments, starts "${bearer.slice(0, 24).replace(/[A-Za-z0-9_-]/g, 'x')}"`
-        : undefined,
-      // First 4 bytes after base64 decoding identify the wrapper format (e.g. aced0005 is Java serialization)
-      decodedMagic: accessToken ? Buffer.from(accessToken, 'base64').subarray(0, 4).toString('hex') : undefined,
-      // TEMP-IDP-TOKEN-LOG: raw token for staging debugging with test accounts. REMOVE BEFORE PROD.
-      rawAccessToken: accessToken,
     });
   }
 }

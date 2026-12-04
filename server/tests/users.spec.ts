@@ -1871,32 +1871,18 @@ describe('Users', async () => {
         expect(user1.avatar).to.match(new RegExp(`^https://${process.env.AWS_AVATARS_DOMAIN}/avatars/${user1.uuid}\\.png\\?v=\\d+$`));
         s3Mock.restore();
       });
-      it('should unwrap a base64-encoded Microsoft access token', async () => {
+      it('should unwrap the base64 token JSON CAS sends for Microsoft', async () => {
         const s3Mock = mockClient(S3Client).on(PutObjectCommand).resolves({ $metadata: { httpStatusCode: 200 } });
         const getStub = sinon.stub(axios, 'get').resolves({ data: testImage() });
         const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org', avatar_source: 'idp' });
         const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2ln';
-        await syncIdPAvatar(user1, 'MicrosoftActiveDirectory', undefined, Buffer.from(jwt).toString('base64'));
-        expect(getStub.firstCall.args[1]?.headers).to.deep.equal({ Authorization: `Bearer ${jwt}` });
-        s3Mock.restore();
-      });
-      it('should extract a Microsoft access token from a base64 serialized object', async () => {
-        const s3Mock = mockClient(S3Client).on(PutObjectCommand).resolves({ $metadata: { httpStatusCode: 200 } });
-        const getStub = sinon.stub(axios, 'get').resolves({ data: testImage() });
-        const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org', avatar_source: 'idp' });
-        const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2ln';
-        // Mimics a Java-serialized token object: header, class name, TC_STRING + 2-byte length + token, end markers ("xp")
-        const length = Buffer.alloc(2);
-        length.writeUInt16BE(jwt.length);
-        const serialized = Buffer.concat([
-          Buffer.from('aced0005737200', 'hex'),
-          Buffer.from('com.nimbusds.oauth2.sdk.token.BearerAccessToken'),
-          Buffer.from('74', 'hex'),
-          length,
-          Buffer.from(jwt),
-          Buffer.from('7870', 'hex'),
-        ]);
-        await syncIdPAvatar(user1, 'MicrosoftActiveDirectory', undefined, serialized.toString('base64'));
+        const casValue = Buffer.from(JSON.stringify({
+          access_token: jwt,
+          scope: 'email openid profile User.Read',
+          token_type: 'Bearer',
+          expires_in: 3600,
+        })).toString('base64');
+        await syncIdPAvatar(user1, 'MicrosoftActiveDirectory', undefined, casValue);
         expect(getStub.firstCall.args[1]?.headers).to.deep.equal({ Authorization: `Bearer ${jwt}` });
         s3Mock.restore();
       });
