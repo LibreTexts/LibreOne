@@ -4,7 +4,9 @@ import bcrypt from 'bcryptjs';
 import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 import request from 'supertest';
+import type { PageContextServer } from 'vike/types';
 import { server } from '..';
+import policyPageHook from '../../pages/interrupt/policies/+onBeforeRender';
 import {
   APIUser,
   APIUserPermissionConfig,
@@ -213,6 +215,22 @@ describe('Consent at account creation (SSO and auto-provision)', () => {
         .query({ username: user.email, registeredService: `${getProductionURL()}/api/v1/auth/cas-callback` })
         .auth(apiUser.username, apiPassword);
       expect(res.body.interrupt).to.equal(false);
+    });
+
+    it('falls back to /home for a return path that normalizes to another origin', async () => {
+      const user = await settledUser();
+      at(EFFECTIVE);
+      const returnTo = async (service_url: string) => {
+        const res = await policyPageHook({
+          user: { uuid: user.uuid },
+          urlOriginal: '/interrupt/policies',
+          urlParsed: { search: { service_url } },
+        } as unknown as PageContextServer);
+        return (res.pageContext as { pageProps: { returnTo: string } }).pageProps.returnTo;
+      };
+      expect(await returnTo('/.//evil.com')).to.equal('/home');
+      expect(await returnTo('/a/..//evil.com')).to.equal('/home');
+      expect(await returnTo('/profile?tab=1')).to.equal('/profile?tab=1');
     });
 
     it('does not gate one second before effective_at', async () => {

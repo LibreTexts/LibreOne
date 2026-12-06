@@ -64,6 +64,8 @@ export async function renderReleaseNotice(versions: PolicyDocumentVersion[]) {
 /**
  * Emails every active account holder about a material release, once. Resumable: users with a
  * finished entry for the same release key are skipped, so a re-run never double-sends.
+ * NOTE: single runner assumed; a crash between send and ledger write can resend one email.
+ * Claim (release_key, user_id) before sending if this must ever run concurrently.
  */
 export async function sendReleaseNotice(params: SendReleaseNoticeParams): Promise<SendReleaseNoticeResult> {
   const now = params.now ?? new Date();
