@@ -1,5 +1,6 @@
 import joi from 'joi';
 import { emailValidator, passwordValidator, principalUsernameValidator, timeZoneValidator } from './shared';
+import { CONSENT_LOCALES } from '../services/policies';
 
 export const registerSchema = joi.object({
   email: emailValidator.required(),
@@ -12,10 +13,24 @@ export const registerSchema = joi.object({
   mktg_email_opt_in: joi.boolean(),
   organization_id: joi.number().integer(),
   use_default_organization: joi.boolean(),
+  accept_terms: joi.boolean().valid(true).required(),
+  acknowledge_privacy: joi.boolean().valid(true).required(),
+  locale: joi.string().valid(...CONSENT_LOCALES).default('en-us'),
 });
 
 export const checkEmailSchema = joi.object({
   email: emailValidator.required(),
+});
+
+export const acceptSSOConsentSchema = joi.object({
+  token: joi.string().max(2048).required(),
+  accept_terms: joi.boolean().valid(true).required(),
+  acknowledge_privacy: joi.boolean().valid(true).required(),
+  locale: joi.string().valid(...CONSENT_LOCALES).default('en-us'),
+});
+
+export const declineSSOConsentSchema = joi.object({
+  token: joi.string().max(2048).required(),
 });
 
 export const externalProvisionUserSchema = joi.object({

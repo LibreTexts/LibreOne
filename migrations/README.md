@@ -20,6 +20,23 @@ and production databases.
   pass by pass from an interactive session as its header describes, never piped whole.
   Its PASS 3 locks writes to `users`, so schedule it in a low-traffic window.
 
+## Policy versions (after `0004_policy_acceptance.sql`)
+
+Policy versions are rows, not DDL, so they are published with a script instead of a migration.
+Versions are immutable: a correction is a new version with a new `--label`.
+
+Seed the live versions first (non-material, so nobody is prompted). Save each page's full
+text to a file and pass it with `--file`:
+
+```sh
+npm run policy:publish -- --type terms_of_service --label 2020-10-15 --file tos-2020-10-15.html \
+  --url https://libretexts.org/terms-of-service/ --published 2020-10-15 --effective 2020-10-15 \
+  --summary "Initial Terms of Service" --by <operator>
+npm run policy:publish -- --type privacy_policy --label 2021-01-01 --file pp-2021-01-01.html \
+  --url https://libretexts.org/privacy --published 2021-01-01 --effective 2021-01-01 \
+  --summary "Initial Privacy Policy" --by <operator>
+```
+
 ## Applied
 
 | File | Applied to dev | Applied to staging | Applied to prod |
@@ -29,3 +46,4 @@ and production databases.
 | `0003_application_anon_url.sql` | | | |
 | `0004_event_subscriber_admin_role_and_license_flags.sql` | | | |
 | `0005_normalize_email_case.sql` | | | |
+| `0006_policy_acceptance.sql` | | | |

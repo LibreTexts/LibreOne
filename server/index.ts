@@ -16,6 +16,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { AuthController } from './controllers/AuthController';
 import { UserController } from './controllers/UserController';
 import { getProductionURL } from './helpers';
+import { getPolicyStatus, hasRequiredPolicies } from './services/policies';
 import swaggerUi from 'swagger-ui-express';
 import swaggerSpec from './swagger/swagger.json'
 import type { PageContext } from '@renderer/types';
@@ -25,6 +26,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const isProduction = process.env.NODE_ENV === 'production';
 const root = `${__dirname}/..`;
+const POLICY_GATE_EXEMPT_PAGES = ['/interrupt/policies', '/profile', '/security', '/delete-account'];
 
 const app = express();
 app.set('trust proxy', TRUST_PROXY_HOPS);
@@ -59,7 +61,7 @@ clientRouter.route('*').get(async (req: Request, res: Response, next: NextFuncti
     user = await userController.getUserInternal(userUUID, true);
   }
 
-  const gatewayExcludePathPrefixes = ['/passwordrecovery', '/complete-registration'];
+  const gatewayExcludePathPrefixes = ['/passwordrecovery', '/complete-registration', '/consent'];
   const pathExcluded = !!gatewayExcludePathPrefixes.find((p) => req.path.includes(p));
 
   const triedGateway = process.env.NODE_ENV === 'development' ? true : req.cookies.one_tried_gateway;
@@ -81,6 +83,15 @@ clientRouter.route('*').get(async (req: Request, res: Response, next: NextFuncti
 
   if (sessionInvalid) {
     return res.redirect(307, '/api/v1/auth/logout');
+  }
+
+  const policyGateExempt = POLICY_GATE_EXEMPT_PAGES.some((p) => req.path.startsWith(p));
+  if (user && !policyGateExempt && hasRequiredPolicies(await getPolicyStatus(user.uuid))) {
+    // Client-side navigation: a non-JSON 404 makes vike reload the page, which hits this gate as HTML.
+    if (req.path.endsWith('.pageContext.json')) {
+      return res.status(404).end();
+    }
+    return res.redirect(307, `/interrupt/policies?${new URLSearchParams({ service_url: req.originalUrl })}`);
   }
 
   const pageContextInit: PageContext = {

@@ -5,6 +5,7 @@
     :key="announcement.uuid"
     :announcement="announcement"
   />
+  <PolicyChangeBanner v-if="pageContext?.user" />
   <slot />
   <div
     id="support-widget-container"
@@ -18,6 +19,7 @@ import { computed, onMounted } from "vue";
 import { usePageContext } from "@renderer/usePageContext";
 import StagingEnvBanner from "./layout/StagingEnvBanner.vue";
 import AnnouncementBanner from "./layout/AnnouncementBanner.vue";
+import PolicyChangeBanner from "./layout/PolicyChangeBanner.vue";
 
 onMounted(() => {
   const supportScript = document.createElement("script");

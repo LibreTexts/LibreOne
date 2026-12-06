@@ -75,6 +75,15 @@ function forbidden(res: Response, detail?: string): Response {
   });
 }
 
+function policyAcceptanceRequired(res: Response): Response {
+  return sendErrorResponse(res, {
+    status: '403',
+    code: 'policy_acceptance_required',
+    title: 'Policy Acceptance Required',
+    detail: 'Updated policies must be accepted before continuing.',
+  });
+}
+
 /**
  * Completes an API request with a standard 404 Not Found response.
  *
@@ -181,6 +190,7 @@ export default {
   badRequest,
   unauthorized,
   forbidden,
+  policyAcceptanceRequired,
   notFound,
   conflict,
   contentTooLarge,

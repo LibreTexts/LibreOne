@@ -1,11 +1,17 @@
 import { IncomingHttpHeaders } from 'http';
 import { Arrayify } from './misc';
+import type { ConsentLocale } from '../services/policies';
 
 export type TokenAuthenticationVerificationResult = {
   expired: boolean;
   sessionInvalid: boolean;
   isAuthenticated: boolean;
   userUUID: string | null;
+};
+
+export type SSOConsentBody = {
+  token: string;
+  locale: ConsentLocale;
 };
 
 export type RegisterBody = {
@@ -19,6 +25,9 @@ export type RegisterBody = {
   mktg_email_opt_in?: boolean;
   organization_id?: number;
   use_default_organization?: boolean;
+  accept_terms: true;
+  acknowledge_privacy: true;
+  locale: ConsentLocale;
 };
 
 export type CheckEmailBody = {

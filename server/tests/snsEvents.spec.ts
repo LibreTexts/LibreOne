@@ -5,7 +5,7 @@ import request from 'supertest';
 import { v4 as uuidv4 } from 'uuid';
 import MessageValidator from 'sns-validator';
 import { server } from '..';
-import { EmailEvent, MarketingConsentEvent, User } from '../models';
+import { EmailEvent, MarketingConsentEvent, PolicyNotification, User } from '../models';
 
 const WEBHOOK_PATH = '/api/v1/sns/ses-events';
 const ALLOWED_TOPIC = 'arn:aws:sns:us-east-1:000000000000:dev-libreone-ses';
@@ -50,6 +50,27 @@ function complaintPayload(opts: { email: string; messageId?: string }) {
   };
 }
 
+function deliveryPayload(opts: { email: string; messageId: string }) {
+  return {
+    notificationType: 'Delivery' as const,
+    mail: { messageId: opts.messageId, timestamp: new Date().toISOString() },
+    delivery: { timestamp: new Date().toISOString(), recipients: [opts.email] },
+  };
+}
+
+async function policyNotice(userId: string, messageId: string) {
+  return PolicyNotification.create({
+    user_id: userId,
+    release_key: '1,2',
+    document_version_ids: [1, 2],
+    channel: 'email',
+    template_version: 'x'.repeat(64),
+    sent_at: new Date(),
+    provider_message_id: messageId,
+    status: 'sent',
+  });
+}
+
 function envelope(opts: {
   type?: 'Notification' | 'SubscriptionConfirmation';
   topicArn?: string;
@@ -80,6 +101,7 @@ describe('SNS Event Webhook', () => {
     validateStub.resetHistory();
     validateStub.callsFake((_msg, cb) => cb(null, _msg));
     globalThis.fetch = originalFetch;
+    await PolicyNotification.destroy({ where: {} });
     await MarketingConsentEvent.destroy({ where: {} });
     await EmailEvent.destroy({ where: {} });
     await User.destroy({ where: {} });
@@ -88,6 +110,40 @@ describe('SNS Event Webhook', () => {
   after(async () => {
     validateStub.restore();
     if (server?.listening) server.close();
+  });
+
+  const post = (message: object) => request(server)
+    .post(WEBHOOK_PATH)
+    .set('Content-Type', 'application/json')
+    .send(envelope({ message }));
+
+  it('marks a policy notice delivered without touching marketing consent', async () => {
+    const user = await User.create({ uuid: uuidv4(), email: 'notice@example.com', mktg_email_opt_in: true });
+    const row = await policyNotice(user.uuid, 'msg-delivered');
+    const res = await post(deliveryPayload({ email: 'notice@example.com', messageId: 'msg-delivered' }));
+    expect(res.status).to.equal(200);
+    await row.reload();
+    expect(row.status).to.equal('delivered');
+    expect(row.status_updated_at).to.be.instanceOf(Date);
+    expect(await EmailEvent.count()).to.equal(0);
+    expect(await MarketingConsentEvent.count()).to.equal(0);
+  });
+
+  it('marks a policy notice bounced', async () => {
+    const user = await User.create({ uuid: uuidv4(), email: 'notice-bounce@example.com' });
+    const row = await policyNotice(user.uuid, 'msg-bounced');
+    await post(bouncePayload({ email: 'notice-bounce@example.com', messageId: 'msg-bounced' }));
+    await row.reload();
+    expect(row.status).to.equal('bounced');
+  });
+
+  it('does not downgrade a delivered notice on a later transient bounce', async () => {
+    const user = await User.create({ uuid: uuidv4(), email: 'notice-late@example.com' });
+    const row = await policyNotice(user.uuid, 'msg-late');
+    await post(deliveryPayload({ email: 'notice-late@example.com', messageId: 'msg-late' }));
+    await post(bouncePayload({ email: 'notice-late@example.com', messageId: 'msg-late', bounceType: 'Transient' }));
+    await row.reload();
+    expect(row.status).to.equal('delivered');
   });
 
   it('rejects messages whose signature fails validation', async () => {
