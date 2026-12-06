@@ -49,7 +49,9 @@
     recoveryURL: string;
     googleRegisterURL: string;
     microsoftRegisterURL: string;
-    serviceURL?: string;
+    termsURL: string;
+  privacyURL: string;
+  serviceURL?: string;
   }>();
 
   const axios = useAxios();

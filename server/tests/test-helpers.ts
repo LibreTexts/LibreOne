@@ -1,6 +1,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { AuthController } from '../controllers/AuthController';
 import { Session } from '../models';
+import type { PolicyDocumentType } from '../models/PolicyDocumentVersion';
+import { publishVersion } from '../services/policies';
 
 /** Lifetime of a session created for a test, in milliseconds. */
 const TEST_SESSION_LIFETIME_MS = 60 * 60 * 1000;
@@ -35,6 +37,34 @@ export async function createSessionCookiesForTest(uuid: string): Promise<[string
  */
 export async function destroyTestSessions(): Promise<void> {
   await Session.destroy({ where: {} });
+}
+
+export async function publishTestVersion(
+  documentType: PolicyDocumentType,
+  versionLabel: string,
+  publishedAt: Date,
+  effectiveAt: Date,
+  requiresReacceptance: boolean,
+) {
+  return publishVersion({
+    documentType,
+    versionLabel,
+    content: `<p>${documentType} ${versionLabel}</p>`,
+    url: `https://libretexts.org/${documentType}/${versionLabel}`,
+    publishedAt,
+    effectiveAt,
+    requiresReacceptance,
+    changeSummary: 'Test change',
+  });
+}
+
+/** Legacy seeds (non-material) plus the 2026 pair: published 2026-11-30, effective 2026-12-30. */
+export async function seedLegacyAnd2026Policies() {
+  const legacyTos = await publishTestVersion('terms_of_service', '2020-10-15', new Date('2020-10-15'), new Date('2020-10-15'), false);
+  const legacyPp = await publishTestVersion('privacy_policy', '2021-01-01', new Date('2021-01-01'), new Date('2021-01-01'), false);
+  const tos = await publishTestVersion('terms_of_service', '2026-11-30', new Date('2026-11-30T00:00:00Z'), new Date('2026-12-30T00:00:00Z'), true);
+  const pp = await publishTestVersion('privacy_policy', '2026-11-30', new Date('2026-11-30T00:00:00Z'), new Date('2026-12-30T00:00:00Z'), true);
+  return { legacyTos, legacyPp, tos, pp };
 }
 
 export function testAppData(override?) {

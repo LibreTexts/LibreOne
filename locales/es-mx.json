@@ -21,6 +21,24 @@
     "register": "Registrarse para una cuenta LibreOne",
     "signin": "Iniciar sesión con una cuenta LibreOne existente"
   },
+  "policies": {
+    "consent_header": "Revise nuestras políticas",
+    "consent_intro": "Está iniciando sesión como {email}. Antes de crear su cuenta LibreOne, revise y acepte lo siguiente.",
+    "create_account": "Aceptar y crear cuenta",
+    "decline": "No crear una cuenta",
+    "declined": "No creamos una cuenta y descartamos la información de su inicio de sesión.",
+    "update_header": "Nuestras políticas han cambiado",
+    "update_intro": "Revise y acepte las políticas actualizadas para seguir usando LibreTexts.",
+    "summary_label": "Qué cambia",
+    "accept_continue": "Aceptar y continuar",
+    "decline_update": "No acepto",
+    "decline_update_info": "Las funciones de LibreTexts que requieren iniciar sesión no se pueden usar sin aceptar. Puede solicitar una copia de sus datos o la eliminación de su cuenta a través de nuestro {support}, o cerrar sesión. El contenido público de la biblioteca sigue disponible sin una cuenta.",
+    "support": "Centro de Soporte",
+    "banner": "Nuestros Términos de Servicio y Política de Privacidad cambian el {date}.",
+    "review": "Revisar",
+    "accept_now": "Aceptar ahora",
+    "dismiss": "Descartar"
+  },
   "profile": {
     "firstname": "Nombre",
     "lastname": "Apellido"
@@ -32,7 +50,8 @@
     "usemicrosoft": "Continuar con Microsoft",
     "create": "Crear cuenta",
     "ordelegated": "O bien, regístrese con:",
-    "legalnotice": "Al registrarse en LibreTexts, acepta nuestras {privpolicy} y {tos}.",
+    "accept_terms": "Acepto los {tos}.",
+    "acknowledge_privacy": "Reconozco haber leído la {privpolicy}.",
     "register": "Registrar",
     "registering": "Registrando...",
     "existingaccount": "¿Ya tienes una cuenta?",

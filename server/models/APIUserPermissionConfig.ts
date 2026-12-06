@@ -68,6 +68,12 @@ export class APIUserPermissionConfig extends Model {
   declare organization_systems_write: boolean;
 
   @Column(DataType.BOOLEAN)
+  declare policies_read: boolean;
+
+  @Column(DataType.BOOLEAN)
+  declare policies_write: boolean;
+
+  @Column(DataType.BOOLEAN)
   declare services_read: boolean;
 
   @Column(DataType.BOOLEAN)

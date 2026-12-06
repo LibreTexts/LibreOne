@@ -1,3 +1,4 @@
+import _ from 'lodash';
 import { marked } from 'marked';
 import type { Application } from '@server/models';
 
@@ -11,6 +12,7 @@ const SIGNATURE = `<p>Best, &nbsp;</p><p>The LibreTexts Team</p>`;
 const SUPPORT = `<p>If you have further questions, please feel free to contact our Support Center at <a href="${SUPPORT_CENTER_URL}" target="_blank" rel="noopener noreferrer">${SUPPORT_CENTER_URL}</a>.</p>`;
 const NO_REPLY_FOOTER = `<p><i>This is an automated message from LibreOne. Please do not reply to this email.</i></p>`;
 const TRANSACTIONAL_FOOTER = `<p>This is a transactional email related to your LibreOne account and/or activity on LibreTexts applications.</p>`
+const SERVICE_MESSAGE_FOOTER = `<p>This is a service message about your LibreTexts account. It's sent to all account holders, including those who have opted out of marketing email.</p>`;
 
 type Template = { subject: string; htmlContent: string };
 
@@ -254,6 +256,31 @@ export const emailTemplates = {
         ${SIGNATURE}
         <p>&nbsp;</p>
         ${TRANSACTIONAL_FOOTER}
+        ${NO_REPLY_FOOTER}
+      `,
+  }),
+
+  // Not personalized: rendered HTML is identical for every recipient, so its hash is the template version.
+  policyChangeNotice: ({
+    effectiveDate,
+    documents,
+  }: {
+    effectiveDate: string;
+    documents: { name: string; url: string; summary: string | null }[];
+  }): Template => ({
+    subject: `Updates to the LibreTexts ${documents.map((d) => d.name).join(' and ')}`,
+    htmlContent: `
+        ${GREETING}
+        <p>We're updating the following LibreTexts policies. The changes take effect on <strong>${_.escape(effectiveDate)}</strong>.</p>
+        ${documents.map((d) => `
+          <p><a href="${_.escape(d.url)}" target="_blank" rel="noopener noreferrer">${_.escape(d.name)}</a></p>
+          ${d.summary ? `<p>${_.escape(d.summary)}</p>` : ''}
+        `).join('')}
+        <p>You'll be asked to review and accept the updated policies the next time you sign in on or after that date. You can also accept them early from your LibreOne account.</p>
+        ${SUPPORT}
+        ${SIGNATURE}
+        <p>&nbsp;</p>
+        ${SERVICE_MESSAGE_FOOTER}
         ${NO_REPLY_FOOTER}
       `,
   }),
