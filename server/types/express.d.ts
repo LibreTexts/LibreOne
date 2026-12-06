@@ -5,6 +5,7 @@ declare global {
     export interface Request {
       isAPIUser?: boolean;
       apiUserPermissions?: APIUserPermission[];
+      apiUserID?: number;
       isAuthenticated?: boolean;
       userUUID?: string;
       XUserID?: string;

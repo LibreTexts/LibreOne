@@ -49,6 +49,11 @@ describe('API Users', async () => {
         'organizations:read',
       ]);
     });
+
+    it('should map the policies permission columns', async () => {
+      const config = APIUserPermissionConfig.build({ api_user_id: mainAPIUser.id, policies_read: true, policies_write: true });
+      expect(APIUserController.parseAPIUserPermissions(config)).to.have.members(['policies:read', 'policies:write']);
+    });
   });
 
   describe('CREATE', () => {

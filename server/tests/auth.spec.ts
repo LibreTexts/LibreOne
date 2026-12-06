@@ -1,17 +1,32 @@
 import _ from 'lodash';
 import { after, describe, it } from 'mocha';
 import { expect } from 'chai';
+import sinon from 'sinon';
 import request from 'supertest';
 import { v4 as uuidv4 } from 'uuid';
 import Joi from 'joi';
 import { randomBytes } from 'crypto';
 import { Op } from 'sequelize';
 import { server } from '..';
-import { Application, EmailVerification, MarketingConsentEvent, Organization, ResetPasswordToken, sequelize, User, UserApplication, UserOrganization } from '../models';
+import {
+  Application,
+  EmailVerification, MarketingConsentEvent, Organization,
+  PolicyAcceptance,
+  PolicyDocumentVersion,
+  ResetPasswordToken, sequelize,
+  User,
+  UserApplication, UserOrganization,
+} from '../models';
 import sinon from 'sinon';
 import { EmailVerificationController } from '../controllers/EmailVerificationController';
 import { MailController } from '../controllers/MailController';
-import { createSessionCookiesForTest, destroyTestSessions, testAppData } from './test-helpers';
+import { consentTextVersion } from '../services/policies';
+import {
+  createSessionCookiesForTest,
+  destroyTestSessions,
+  seedLegacyAnd2026Policies,
+  testAppData,
+} from './test-helpers';
 
 const registerAndGetPendingCookie = async (email: string): Promise<string> => {
   const response = await request(server)
@@ -35,6 +50,8 @@ const codeFor = async (email: string): Promise<number> => {
   expect(verification).to.exist;
   return verification!.code;
 };
+
+const CONSENT = { accept_terms: true, acknowledge_privacy: true };
 
 describe('Authentication and Authorization', async () => {
   let defaultApp1: Application;
@@ -69,10 +86,22 @@ describe('Authentication and Authorization', async () => {
   });
 
   describe('Registration', () => {
+    let policies: Awaited<ReturnType<typeof seedLegacyAnd2026Policies>>;
+    before(async () => {
+      policies = await seedLegacyAnd2026Policies();
+    });
+    afterEach(async () => {
+      sinon.restore();
+      await PolicyAcceptance.destroy({ where: {} });
+    });
+    after(async () => {
+      await PolicyDocumentVersion.destroy({ where: {} });
+    });
+
     it('should register user', async () => {
       const response = await request(server)
         .post('/api/v1/auth/register')
-        .send({ email: 'info@libretexts.org', password: 'ThisIsASuperStrongPassword!' });
+        .send({ email: 'info@libretexts.org', password: 'ThisIsASuperStrongPassword!', ...CONSENT });
       
       expect(response.status).to.equal(201);
       const uuid = response.body?.data?.uuid;
@@ -314,6 +343,52 @@ describe('Authentication and Authorization', async () => {
 
       expect(response.status).to.equal(409);
     });
+    it('should record exactly one acceptance per document type at registration', async () => {
+      const response = await request(server)
+        .post('/api/v1/auth/register')
+        .set('User-Agent', 'registration-test')
+        .send({ email: 'consent@libretexts.org', password: 'ThisIsASuperStrongPassword!', ...CONSENT, locale: 'es-mx' });
+      expect(response.status).to.equal(201);
+      const uuid = response.body.data.uuid;
+
+      const rows = await PolicyAcceptance.findAll({ where: { user_id: uuid } });
+      expect(rows.map((r) => r.document_type).sort()).to.deep.equal(['privacy_policy', 'terms_of_service']);
+      const now = Date.now();
+      const bound = now >= policies.tos.published_at.getTime()
+        ? [policies.tos.id, policies.pp.id]
+        : [policies.legacyTos.id, policies.legacyPp.id];
+      expect(rows.map((r) => r.document_version_id).sort()).to.deep.equal([...bound].sort());
+      for (const row of rows) {
+        expect(row.method).to.equal('registration');
+        expect(row.actor).to.equal('self');
+        expect(row.source_service).to.equal('libreone');
+        expect(row.user_agent).to.equal('registration-test');
+        expect(row.ip_address).to.exist;
+        expect(row.consent_text_version).to.equal(consentTextVersion('es-mx'));
+        expect(Math.abs(row.accepted_at.getTime() - now)).to.be.lessThan(60_000);
+      }
+    });
+    it('should reject registration without consent and store nothing', async () => {
+      for (const body of [
+        { email: 'noconsent@libretexts.org', password: 'ThisIsASuperStrongPassword!' },
+        { email: 'noconsent@libretexts.org', password: 'ThisIsASuperStrongPassword!', accept_terms: true, acknowledge_privacy: false },
+      ]) {
+        const response = await request(server).post('/api/v1/auth/register').send(body);
+        expect(response.status).to.equal(400);
+      }
+      expect(await User.unscoped().count({ where: { email: 'noconsent@libretexts.org' } })).to.equal(0);
+      expect(await EmailVerification.count({ where: { email: 'noconsent@libretexts.org' } })).to.equal(0);
+    });
+    it('should leave no user, verification or acceptance when the transaction fails', async () => {
+      sinon.stub(PolicyAcceptance, 'bulkCreate').rejects(new Error('forced failure'));
+      const response = await request(server)
+        .post('/api/v1/auth/register')
+        .send({ email: 'rollback@libretexts.org', password: 'ThisIsASuperStrongPassword!', ...CONSENT });
+      expect(response.status).to.equal(500);
+      expect(await User.unscoped().count({ where: { email: 'rollback@libretexts.org' } })).to.equal(0);
+      expect(await EmailVerification.count({ where: { email: 'rollback@libretexts.org' } })).to.equal(0);
+      expect(await PolicyAcceptance.count()).to.equal(0);
+    });
     it('should error on existing user', async () => {
       const user1 = await User.create({
         uuid: uuidv4(),
@@ -321,8 +396,8 @@ describe('Authentication and Authorization', async () => {
       });
       const response = await request(server)
         .post('/api/v1/auth/register')
-        .send({ email: 'info@libretexts.org', password: 'ThisIsASuperStrongPassword!' });
-    
+        .send({ email: 'info@libretexts.org', password: 'ThisIsASuperStrongPassword!', ...CONSENT });
+
       expect(response.status).to.equal(409);
       const error = response.body?.errors[0];
       expect(error).to.exist;

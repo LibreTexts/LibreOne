@@ -11,6 +11,7 @@ import { EmailVerificationController } from './EmailVerificationController';
 import { MailController } from './MailController';
 import { VerificationRequestController } from './VerificationRequestController';
 import { recordConsentChange } from '../services/marketingConsent';
+import { getPolicyStatus } from '../services/policies';
 import {
   Application,
   Language,
@@ -53,6 +54,7 @@ import { AuthController } from './AuthController';
 import { DeleteAccountRequest } from '@server/models/DeleteAccountRequest';
 import { EventSubscriberEmitter } from '@server/events/EventSubscriberEmitter';
 import { UserNote } from '../models/UserNote';
+import type { MarketingConsentReason, MarketingConsentSource } from '@server/models/MarketingConsentEvent';
 import { generateSecureRandomString, normalizeEmail } from '@server/helpers';
 import type { ApplicationLaunchpadVisibility } from '@server/types/applications';
 
@@ -995,10 +997,12 @@ export class UserController {
         attributes: ['tag', 'english_name'],
       }],
     });
+    // CAS parses any body as attributes, so an error body would become junk principal attributes.
     if (!foundUser) {
-      return errors.notFound(res);
+      return res.send({});
     }
     await foundUser.update({ last_access: new Date() });
+    const policyStatus = await getPolicyStatus(foundUser.uuid);
 
     return res.send({
       uuid: foundUser.uuid,
@@ -1014,6 +1018,7 @@ export class UserController {
       avatar: foundUser.avatar || DEFAULT_AVATAR, // CAS claims-map picture=avatar reads this; without it CAS falls back to the delegated IdP's raw picture
       lang: foundUser.get('language')?.tag || 'en-US',
       academy_online: foundUser.get('academy_online') || 0,
+      policy_status: policyStatus.map((s) => `${s.document_type}:${s.status}`),
     });
   }
 
@@ -1074,9 +1079,14 @@ export class UserController {
     if (typeof mktgOptInChange === 'boolean') {
       const actorUuid = req.userUUID ?? null;
       const isSelf = !isAPIUser && actorUuid === uuid;
-      const source = isAPIUser ? 'API' : (isSelf ? 'USER_SELF_SERVICE' : 'ADMIN');
-      let reason: 'USER_OPT_IN' | 'USER_UNSUBSCRIBE' | 'ADMIN_ADJUSTMENT';
-      if (isSelf) {
+      // Onboarding sets the opt-in via this PATCH before /auth/complete-registration runs.
+      const isRegistration = isSelf && !updatedUser.registration_complete;
+      let source: MarketingConsentSource = isAPIUser ? 'API' : (isSelf ? 'USER_SELF_SERVICE' : 'ADMIN');
+      let reason: MarketingConsentReason;
+      if (isRegistration) {
+        source = 'REGISTRATION';
+        reason = 'INITIAL_REGISTRATION';
+      } else if (isSelf) {
         reason = mktgOptInChange ? 'USER_OPT_IN' : 'USER_UNSUBSCRIBE';
       } else {
         reason = 'ADMIN_ADJUSTMENT';

@@ -6,6 +6,18 @@ import errors from './errors';
 import type { APIUserPermission } from './types/apiusers';
 import type { UserUUIDParams } from './types/users';
 import { UserController } from './controllers/UserController';
+import { getPolicyStatus, hasRequiredPolicies } from './services/policies';
+
+/**
+ * Only routes using token auth need entries here. A user's own record and deletion stay open so a
+ * decliner can still opt out or delete.
+ */
+const policyGateExemptPaths = (uuid: string) => [
+  '/api/v1/users/me/policy-status',
+  '/api/v1/users/me/policy-acceptances',
+  `/api/v1/users/${uuid}`,
+  `/api/v1/users/${uuid}/init-delete-account`,
+];
 
 type RequestPart = 'body' | 'query' | 'params';
 type MiddlewareResult = Response | void;
@@ -26,6 +38,10 @@ export async function verifyTokenAuthentication(req: Request, res: Response, nex
   if (isAuthenticated && userUUID) {
     req.isAuthenticated = true;
     req.userUUID = userUUID;
+    const exempt = policyGateExemptPaths(userUUID).includes(req.baseUrl + req.path);
+    if (!exempt && hasRequiredPolicies(await getPolicyStatus(userUUID))) {
+      return errors.policyAcceptanceRequired(res);
+    }
     return next();
   }
   if (expired || sessionInvalid) {
@@ -56,12 +72,13 @@ export async function verifyBasicAuthorization(req: Request, res: Response, next
     if (authParts.length < 2) {
       return errors.badRequest(res);
     }
-    const { isAuthorized, permissions } = await APIUserController.verifyAPIUserAuth(authParts[0], authParts[1], req.ip);
+    const { isAuthorized, permissions, apiUserID } = await APIUserController.verifyAPIUserAuth(authParts[0], authParts[1], req.ip);
     if (!isAuthorized) {
       return errors.unauthorized(res, undefined, 'LibreOne API');
     }
     req.isAPIUser = true;
     req.apiUserPermissions = permissions;
+    req.apiUserID = apiUserID;
     return next();
   } catch (e) {
     return errors.internalServerError(res);

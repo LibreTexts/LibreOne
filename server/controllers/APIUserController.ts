@@ -27,6 +27,8 @@ export const API_USERS_PERMISSIONS = [
   'organizations:write',
   'organization_systems:read',
   'organization_systems:write',
+  'policies:read',
+  'policies:write',
   'services:read',
   'services:write',
   'user_passwords:write',
@@ -100,6 +102,7 @@ export class APIUserController {
           return {
             isAuthorized: true,
             permissions: permissions ? this.parseAPIUserPermissions(permissions) : [],
+            apiUserID: foundUser.id,
           };
         }
       }
