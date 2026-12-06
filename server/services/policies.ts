@@ -291,7 +291,7 @@ export async function getPolicyCoverage(now = new Date(), batchSize = 1000): Pro
 }
 
 /**
- * Inserts one acceptance per version. Idempotent per (user_id, version) via the unique key;
+ * Inserts one acceptance per version. Idempotent per (user_id, version, actor) via the unique key;
  * form acknowledgements (null user_id) are never deduplicated.
  */
 export async function recordAcceptances(params: RecordAcceptancesParams): Promise<void> {
