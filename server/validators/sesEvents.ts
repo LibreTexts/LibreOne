@@ -33,9 +33,19 @@ const complaint = joi.object({
   complainedRecipients: joi.array().items(complainedRecipient).min(1).required(),
 }).unknown(true);
 
+const delivery = joi.object({
+  timestamp: joi.string().optional(),
+  recipients: joi.array().items(joi.string()).min(1).required(),
+}).unknown(true);
+
 const singleMessage = joi.object({
   notificationType: joi.string().valid('Bounce', 'Complaint', 'Delivery').required(),
   mail: mail.required(),
+  delivery: joi.when('notificationType', {
+    is: 'Delivery',
+    then: delivery.required(),
+    otherwise: joi.forbidden(),
+  }),
   bounce: joi.when('notificationType', {
     is: 'Bounce',
     then: bounce.required(),
@@ -77,5 +87,9 @@ export type SesMessage = {
     complaintFeedbackType?: string;
     timestamp?: string;
     complainedRecipients: SesComplainedRecipient[];
+  };
+  delivery?: {
+    timestamp?: string;
+    recipients: string[];
   };
 };

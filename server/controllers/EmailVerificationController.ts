@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { EmailVerification } from '../models';
 import { MailController } from './MailController';
 import { emailTemplates } from '../emails/templates';
@@ -8,7 +8,7 @@ export class EmailVerificationController {
     return Math.floor(Math.random() * (999999 - 100000 + 1)) + 100000;
   }
 
-  public async createVerification(uuid: string, email: string) {
+  public async createVerification(uuid: string, email: string, transaction?: Transaction) {
     const verifyExpiry = new Date();
     verifyExpiry.setDate(verifyExpiry.getDate() + 1);
 
@@ -17,7 +17,7 @@ export class EmailVerificationController {
       email,
       code: EmailVerificationController.generateCode(),
       expires_at: verifyExpiry,
-    });
+    }, { transaction });
     return verification.get('code');
   }
 

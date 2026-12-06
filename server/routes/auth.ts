@@ -46,6 +46,16 @@ authRouter.route('/external-provision').post(
   catchInternal((req, res) => controller.createUserFromExternalIdentityProvider(req, res)),
 );
 
+authRouter.route('/consent/accept').post(
+  validate(AuthValidator.acceptSSOConsentSchema, 'body'),
+  catchInternal((req, res) => controller.acceptSSOConsent(req, res)),
+);
+
+authRouter.route('/consent/decline').post(
+  validate(AuthValidator.declineSSOConsentSchema, 'body'),
+  catchInternal((req, res) => controller.declineSSOConsent(req, res)),
+);
+
 authRouter.route('/auto-provision').post(
   verifyAPIAuthentication,
   ensureActorIsAPIUser,

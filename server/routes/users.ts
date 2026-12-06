@@ -1,6 +1,8 @@
 import express from 'express';
 import { UserController } from '../controllers/UserController';
+import { PolicyController } from '../controllers/PolicyController';
 import * as UserValidator from '../validators/user';
+import * as PolicyValidator from '../validators/policies';
 import {
   ensureAPIUserHasPermission,
   ensureActorIsAPIUser,
@@ -8,12 +10,25 @@ import {
   useLibreTextsCORS,
   validate,
   verifyAPIAuthentication,
+  verifyTokenAuthentication,
   extract_X_User_ID,
 } from '../middleware';
 import { catchInternal } from '../helpers';
 
 const usersRouter = express.Router();
 const controller = new UserController();
+const policyController = new PolicyController();
+
+usersRouter.route('/me/policy-status').get(
+  verifyTokenAuthentication,
+  catchInternal((req, res) => policyController.getMyPolicyStatus(req, res)),
+);
+
+usersRouter.route('/me/policy-acceptances').post(
+  verifyTokenAuthentication,
+  validate(PolicyValidator.acceptPoliciesSchema, 'body'),
+  catchInternal((req, res) => policyController.acceptMyPolicies(req, res)),
+);
 
 usersRouter.route('/').get(
   verifyAPIAuthentication,
@@ -36,7 +51,7 @@ usersRouter.route('/organizations').get(
   ensureAPIUserHasPermission(['users:read', 'organizations:read']),
   validate(UserValidator.getMultipleUserOrganizationsSchema, 'query'),
   catchInternal((req, res) => controller.getMultipleUserOrganizations(req, res)),
-)
+);
 
 usersRouter.route('/:uuid')
   .get(
@@ -63,7 +78,7 @@ usersRouter.route('/:uuid/academy-online').patch(
   validate(UserValidator.uuidParamSchema, 'params'),
   validate(UserValidator.updateUserAcademyOnlineSchema, 'body'),
   catchInternal((req, res) => controller.updateUserAcademyOnline(req, res)),
-)
+);
 
 usersRouter.route('/:uuid/applications')
   .all(

@@ -15,6 +15,12 @@ export type SendEmailParams = {
   kind?: EmailKind;
 };
 
+export type SendEmailResult = {
+  ok: boolean;
+  messageId: string | null;
+  suppressed: boolean;
+};
+
 export class MailController {
   public adminNotificationEmailAddress: string;
   private mailClient: SESv2Client | null;
@@ -111,6 +117,14 @@ export class MailController {
    * @returns True if message successfully sent, false otherwise.
    */
   public async send(params: SendEmailParams): Promise<boolean> {
+    return (await this.sendWithResult(params)).ok;
+  }
+
+  /**
+   * Same as send(), but also returns the SES MessageId (null when simulated or not sent).
+   * `suppressed` is true when every recipient was filtered out.
+   */
+  public async sendWithResult(params: SendEmailParams): Promise<SendEmailResult> {
     const kind: EmailKind = params.kind ?? 'transactional'; // fallback to transactional if not specified
     const filtered = await this.filterRecipients(params.destination, kind);
     if (!filtered) {
@@ -118,20 +132,20 @@ export class MailController {
         kind,
         subject: params.subject,
       });
-      return false;
+      return { ok: false, messageId: null, suppressed: true };
     }
 
     if (process.env.NODE_ENV !== 'production') {
       if (process.env.NODE_ENV !== 'test') {
         console.debug('[MailController] Simulate send:', { ...params, destination: filtered });
       }
-      return true;
+      return { ok: true, messageId: null, suppressed: false };
     }
 
     const { subject, htmlContent } = params;
     const destination = filtered;
     if (!this.mailClient) {
-      return false;
+      return { ok: false, messageId: null, suppressed: false };
     }
 
     const response = await this.mailClient.send(
@@ -155,9 +169,9 @@ export class MailController {
 
     if (response.$metadata.httpStatusCode !== 200) {
       console.warn('[MailController] Error sending email!', response.$metadata);
-      return false;
+      return { ok: false, messageId: null, suppressed: false };
     }
-    return true;
+    return { ok: true, messageId: response.MessageId ?? null, suppressed: false };
   }
 
 }

@@ -1,5 +1,6 @@
 import { IncomingHttpHeaders } from 'http';
 import { Arrayify } from './misc';
+import type { ConsentLocale } from '../services/policies';
 
 export type TokenAuthenticationVerificationResult = {
   expired: boolean;
@@ -8,9 +9,17 @@ export type TokenAuthenticationVerificationResult = {
   userUUID: string | null;
 };
 
+export type SSOConsentBody = {
+  token: string;
+  locale: ConsentLocale;
+};
+
 export type RegisterBody = {
   email: string;
   password: string;
+  accept_terms: true;
+  acknowledge_privacy: true;
+  locale: ConsentLocale;
 };
 
 export type VerifyEmailBody = {

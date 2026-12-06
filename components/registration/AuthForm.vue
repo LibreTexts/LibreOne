@@ -47,6 +47,12 @@
               <PasswordStrengthMeter :strength="passStrength" />
             </div>
           </div>
+          <PolicyConsentChecks
+            v-model:acceptTerms="acceptTerms"
+            v-model:acknowledgePrivacy="acknowledgePrivacy"
+            :termsURL="termsURL"
+            :privacyURL="privacyURL"
+          />
           <p
             v-if="unknownError"
             class="text-error font-medium text-center mt-4 mb-6"
@@ -123,32 +129,6 @@
       </div>
     </div>
     <div class="mt-8">
-      <i18n-t
-        keypath="register.legalnotice"
-        tag="p"
-        class="text-gray-500 text-center text-sm my-2"
-      >
-        <template #privpolicy>
-          <a
-            href="https://libretexts.org/privacy"
-            target="_blank"
-            rel="noreferer"
-            class="text-accent"
-          >
-            {{ $t('common.privpolicy') }}
-          </a>
-        </template>
-        <template #tos>
-          <a
-            href="https://libretexts.org/terms-of-service/"
-            target="_blank"
-            rel="noreferer"
-            class="text-accent"
-          >
-            {{ $t('common.tos') }}
-          </a>
-        </template>
-      </i18n-t>
       <div class="mt-4 text-center text-sm flex justify-center items-center">
         <p>
           {{ $t('register.existingaccount') }}
@@ -176,10 +156,12 @@
 
 <script lang="ts" setup>
   import { computed, ref } from 'vue';
+  import { useI18n } from 'vue-i18n';
   import { AxiosError } from 'axios';
   import { useAxios } from '@renderer/useAxios';
   import { Heading, Input, Button } from '@libretexts/davis-vue';
   import PasswordStrengthMeter from '@components/PasswordStrengthMeter.vue';
+  import PolicyConsentChecks from '@components/policies/PolicyConsentChecks.vue';
   import { getPasswordStrength } from '@renderer/utils/auth';
 
   defineProps<{
@@ -187,14 +169,19 @@
     recoveryURL: string;
     googleRegisterURL: string;
     microsoftRegisterURL: string;
+    termsURL: string;
+    privacyURL: string;
   }>();
   const emit = defineEmits<{
     (e: 'register', email: string): void;
   }>();
   const axios = useAxios();
+  const { locale } = useI18n();
 
   const email = ref('');
   const password = ref('');
+  const acceptTerms = ref(false);
+  const acknowledgePrivacy = ref(false);
 
   const loading = ref(false);
   const emailErr = ref(false);
@@ -205,7 +192,7 @@
   const passStrength = computed(() => getPasswordStrength(password.value));
   const invalidForm = computed(() => {
     return (email.value.trim().length < 3 || email.value.trim().length > 320 || !email.value.includes('@')) ||
-      passStrength.value < 3;
+      passStrength.value < 3 || !acceptTerms.value || !acknowledgePrivacy.value;
   });
 
   function toggleShowPassword() {
@@ -239,6 +226,9 @@
       const result = await axios.post('/auth/register', {
         email: email.value,
         password: password.value,
+        accept_terms: acceptTerms.value,
+        acknowledge_privacy: acknowledgePrivacy.value,
+        locale: locale.value,
       });
       if (result.data.data?.uuid) {
         loading.value = false;

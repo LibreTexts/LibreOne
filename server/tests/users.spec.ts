@@ -18,6 +18,7 @@ import {
   EmailVerification,
   Organization,
   OrganizationSystem,
+  PolicyDocumentVersion,
   ResetPasswordToken,
   Session,
   User,
@@ -28,7 +29,7 @@ import {
 } from '../models';
 import { DEFAULT_AVATAR } from '../controllers/UserController';
 import { EmailVerificationController } from '../controllers/EmailVerificationController';
-import { createSessionCookiesForTest, destroyTestSessions, testAppData } from './test-helpers';
+import { createSessionCookiesForTest, destroyTestSessions, publishTestVersion, testAppData } from './test-helpers';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -838,6 +839,7 @@ describe('Users', async () => {
         academy_online: 0,
         lang: 'en-US',
         time_zone: 'America/Los_Angeles',
+        policy_status: ['privacy_policy:current', 'terms_of_service:current'],
       });
       await org1.destroy();
       await orgSystem1.destroy();
@@ -885,9 +887,38 @@ describe('Users', async () => {
         academy_online: 0,
         lang: 'en-US',
         time_zone: 'America/Los_Angeles',
+        policy_status: ['privacy_policy:current', 'terms_of_service:current'],
       });
       await org1.destroy();
       await orgSystem1.destroy();
+    });
+    it('should return an empty attribute set for an unknown principal', async () => {
+      const response = await request(server)
+        .get('/api/v1/users/principal-attributes')
+        .query({ username: 'unknown-idp-sub-123' })
+        .auth(mainAPIUserUsername, mainAPIUserPassword);
+
+      expect(response.status).to.equal(200);
+      expect(response.body).to.deep.equal({});
+    });
+    it('should release a required policy_status', async () => {
+      const day = 24 * 60 * 60 * 1000;
+      const version = await publishTestVersion('privacy_policy', 'effective', new Date(Date.now() - 2 * day), new Date(Date.now() - day), true);
+      const user1 = await User.create({
+        uuid: uuidv4(),
+        email: 'policy@libretexts.org',
+        disabled: false,
+        expired: false,
+      });
+
+      const response = await request(server)
+        .get('/api/v1/users/principal-attributes')
+        .query({ username: user1.uuid })
+        .auth(mainAPIUserUsername, mainAPIUserPassword);
+
+      expect(response.status).to.equal(200);
+      expect(response.body.policy_status).to.deep.equal(['privacy_policy:required', 'terms_of_service:current']);
+      await PolicyDocumentVersion.destroy({ where: { id: version.id } });
     });
   });
 

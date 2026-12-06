@@ -1,7 +1,9 @@
 import type { Request, Response } from 'express';
 import MessageValidator from 'sns-validator';
+import { Op } from 'sequelize';
 import errors from '@server/errors';
 import { EmailEvent, type EmailEventType } from '@server/models/EmailEvent';
+import { PolicyNotification } from '@server/models/PolicyNotification';
 import { User } from '@server/models/User';
 import { recordConsentChange } from '@server/services/marketingConsent';
 import { sesEventIngestSchema, type SesMessage } from '@server/validators/sesEvents';
@@ -33,6 +35,21 @@ function classify(msg: SesMessage): EmailEventType | null {
     return 'COMPLAINT';
   }
   return null;
+}
+
+/**
+ * Policy notices go to one recipient each, so the SES message id maps to exactly one send-log row.
+ * A later delivery outranks a transient bounce; never downgrade a delivered row.
+ */
+async function updatePolicyNotificationStatus(messageId: string, status: 'delivered' | 'bounced'): Promise<void> {
+  try {
+    await PolicyNotification.update(
+      { status, status_updated_at: new Date() },
+      { where: { provider_message_id: messageId, ...(status === 'bounced' && { status: { [Op.ne]: 'delivered' } }) } },
+    );
+  } catch (e) {
+    console.error('[SnsEventController] Error updating policy notification', messageId, e);
+  }
 }
 
 type RecipientRecord = { email: string; diagnosticCode?: string | null };
@@ -166,10 +183,19 @@ export class SnsEventController {
     let skipped = 0;
 
     for (const msg of messages) {
+      // Deliveries only feed the policy send log; storing them in email_events would log every email sent.
+      if (msg.notificationType === 'Delivery') {
+        await updatePolicyNotificationStatus(msg.mail.messageId, 'delivered');
+        processed += 1;
+        continue;
+      }
       const type = classify(msg);
       if (!type) {
         skipped += 1;
         continue;
+      }
+      if (type !== 'COMPLAINT') {
+        await updatePolicyNotificationStatus(msg.mail.messageId, 'bounced');
       }
       const recipients = extractRecipients(msg, type);
       const receivedAt = msg.bounce?.timestamp || msg.complaint?.timestamp || msg.mail.timestamp;

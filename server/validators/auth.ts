@@ -1,9 +1,24 @@
 import joi from 'joi';
 import { passwordValidator, timeZoneValidator } from './shared';
+import { CONSENT_LOCALES } from '../services/policies';
 
 export const registerSchema = joi.object({
   email: joi.string().email().required(),
   password: passwordValidator,
+  accept_terms: joi.boolean().valid(true).required(),
+  acknowledge_privacy: joi.boolean().valid(true).required(),
+  locale: joi.string().valid(...CONSENT_LOCALES).default('en-us'),
+});
+
+export const acceptSSOConsentSchema = joi.object({
+  token: joi.string().max(2048).required(),
+  accept_terms: joi.boolean().valid(true).required(),
+  acknowledge_privacy: joi.boolean().valid(true).required(),
+  locale: joi.string().valid(...CONSENT_LOCALES).default('en-us'),
+});
+
+export const declineSSOConsentSchema = joi.object({
+  token: joi.string().max(2048).required(),
 });
 
 export const externalProvisionUserSchema = joi.object({
