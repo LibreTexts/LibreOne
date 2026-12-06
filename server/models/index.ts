@@ -40,6 +40,12 @@ import { UserLicenseEntitlement } from './UserLicenseEntitlement';
 import { AccessCode } from './AccessCode';
 import { EmailEvent } from './EmailEvent';
 import { MarketingConsentEvent } from './MarketingConsentEvent';
+import { PendingExternalProvision } from './PendingExternalProvision';
+import { PolicyAcceptance } from './PolicyAcceptance';
+import { PolicyAdminAccessLog } from './PolicyAdminAccessLog';
+import { PolicyDocumentVersion } from './PolicyDocumentVersion';
+import { PolicyNoticeTemplate } from './PolicyNoticeTemplate';
+import { PolicyNotification } from './PolicyNotification';
 
 const env = (process.env.NODE_ENV || 'test').toUpperCase();
 
@@ -82,6 +88,12 @@ sequelize.addModels([
   OrganizationAlias,
   OrganizationDomain,
   OrganizationLicenseEntitlement,
+  PendingExternalProvision,
+  PolicyAcceptance,
+  PolicyAdminAccessLog,
+  PolicyDocumentVersion,
+  PolicyNoticeTemplate,
+  PolicyNotification,
   ResetPasswordToken,
   Service,
   Session,
@@ -246,6 +258,12 @@ export {
   OrganizationAlias,
   OrganizationDomain,
   OrganizationLicenseEntitlement,
+  PendingExternalProvision,
+  PolicyAcceptance,
+  PolicyAdminAccessLog,
+  PolicyDocumentVersion,
+  PolicyNoticeTemplate,
+  PolicyNotification,
   ResetPasswordToken,
   Service,
   Session,

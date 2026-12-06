@@ -1,14 +1,42 @@
 import { after, afterEach, describe, it } from 'mocha';
 import { expect } from 'chai';
+import request from 'supertest';
 import { v4 as uuidv4 } from 'uuid';
 import { server } from '..';
 import { MarketingConsentEvent, User } from '../models';
 import { recordConsentChange } from '../services/marketingConsent';
+import { createSessionCookiesForTest, destroyTestSessions } from './test-helpers';
 
 describe('marketingConsent service', () => {
   afterEach(async () => {
+    await destroyTestSessions();
     await MarketingConsentEvent.destroy({ where: {} });
     await User.destroy({ where: {} });
+  });
+
+  it('attributes an opt-in during onboarding to REGISTRATION', async () => {
+    const user = await User.create({ uuid: uuidv4(), email: 'onboarding@example.com', mktg_email_opt_in: false });
+    const cookies = await createSessionCookiesForTest(user.uuid);
+    const res = await request(server)
+      .patch(`/api/v1/users/${user.uuid}`)
+      .set('Cookie', cookies)
+      .send({ mktg_email_opt_in: true });
+    expect(res.status).to.equal(200);
+    const ledger = await MarketingConsentEvent.findAll({ where: { user_uuid: user.uuid } });
+    expect(ledger).to.have.length(1);
+    expect(ledger[0].source).to.equal('REGISTRATION');
+    expect(ledger[0].reason).to.equal('INITIAL_REGISTRATION');
+  });
+
+  it('keeps USER_SELF_SERVICE for an opt-in after registration', async () => {
+    const user = await User.create({
+      uuid: uuidv4(), email: 'settled@example.com', mktg_email_opt_in: false, registration_complete: true,
+    });
+    const cookies = await createSessionCookiesForTest(user.uuid);
+    await request(server).patch(`/api/v1/users/${user.uuid}`).set('Cookie', cookies).send({ mktg_email_opt_in: true });
+    const ledger = await MarketingConsentEvent.findAll({ where: { user_uuid: user.uuid } });
+    expect(ledger[0].source).to.equal('USER_SELF_SERVICE');
+    expect(ledger[0].reason).to.equal('USER_OPT_IN');
   });
   after(async () => {
     if (server?.listening) server.close();

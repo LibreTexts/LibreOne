@@ -4,6 +4,7 @@ import {
   getProductionLoginURL,
   isValidServiceURIForRedirect,
 } from "@server/helpers";
+import { getBindingVersions } from "@server/services/policies";
 import type { PageContextServer } from "vike/types";
 
 /**
@@ -46,10 +47,13 @@ export default async function onBeforeRender(pageContext: PageContextServer) {
     locale: "en",
     ...origSearchParams,
   });
+  const bindings = await getBindingVersions();
 
   return {
     pageContext: {
       pageProps: {
+        termsURL: bindings.terms_of_service.current?.url ?? "https://libretexts.org/terms-of-service/",
+        privacyURL: bindings.privacy_policy.current?.url ?? "https://libretexts.org/privacy",
         loginURL: `${getProductionLoginURL()}${loginParams.toString()}`,
         recoveryURL: `/passwordrecovery?${recoveryParams.toString()}`,
         googleRegisterURL: `${getCASBaseURL()}/cas/clientredirect?${googleParams.toString()}`,

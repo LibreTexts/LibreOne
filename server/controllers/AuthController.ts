@@ -41,11 +41,27 @@ import type {
   BackChannelSLOBody,
   BackChannelSLOQuery,
   CreateUserFromExternalIdPBody,
+  SSOConsentBody,
 } from '../types/auth';
 import { LoginEventController } from '@server/controllers/LoginEventController';
 import { XMLParser } from 'fast-xml-parser';
 import { EventSubscriberEmitter } from '@server/events/EventSubscriberEmitter';
 import { AppLicenseController } from './AppLicenseController';
+import {
+  consentTextVersion,
+  getPolicyStatus,
+  getRegistrationVersionIds,
+  hasRequiredPolicies,
+  recordAcceptances,
+} from '../services/policies';
+import {
+  acceptConsent,
+  ConsentTokenError,
+  declineConsent,
+  findLivePending,
+  holdExternalProfile,
+  issueConsentToken,
+} from '../services/ssoConsent';
 
 const SESSION_SECRET = new TextEncoder().encode(process.env.SESSION_SECRET);
 const SESSION_DOMAIN = getProductionURL();
@@ -423,8 +439,7 @@ export class AuthController {
       educational: /(?<=.*?)@.*?\.edu/.test(principal.attributes?.email),
     };
 
-    console.log(`CAS Bridge authentication successful for user ${resolvedUUID} (${foundUser.get('email')})`);
-    console.log(`Payload: ${JSON.stringify(payload)}`);
+    console.log(`CAS Bridge authentication successful for user ${resolvedUUID}`);
 
     const privKey = await this.retrieveCASBridgePrivateKey();
     const token = await new SignJWT(payload)
@@ -435,7 +450,6 @@ export class AuthController {
       .setAudience('libretexts.org')
       .setExpirationTime('7d')
       .sign(privKey);
-    console.log(`Token: ${token}`);
     const cookieConfig: CookieOptions = {
       path: '/',
       secure: true,
@@ -490,24 +504,40 @@ export class AuthController {
       }
 
       const hashed = await bcrypt.hash(props.password, 10);
+      const policyVersionIds = await getRegistrationVersionIds();
 
-      const newUser = await User.create({
-        uuid: uuidv4(),
-        email: props.email,
-        password: hashed,
-        first_name: DEFAULT_FIRST_NAME,
-        last_name: DEFAULT_LAST_NAME,
-        disabled: true,
-        expired: false,
-        legacy: false,
-        ip_address: ip,
-        verify_status: 'not_attempted',
-        registration_type: 'self',
+      const { newUser, verifyCode } = await sequelize.transaction(async (transaction) => {
+        const newUser = await User.create({
+          uuid: uuidv4(),
+          email: props.email,
+          password: hashed,
+          first_name: DEFAULT_FIRST_NAME,
+          last_name: DEFAULT_LAST_NAME,
+          disabled: true,
+          expired: false,
+          legacy: false,
+          ip_address: ip,
+          verify_status: 'not_attempted',
+          registration_type: 'self',
+        }, { transaction });
+        const verifyCode = await verificationController.createVerification(
+          newUser.get('uuid'),
+          props.email,
+          transaction,
+        );
+        await recordAcceptances({
+          userId: newUser.get('uuid'),
+          versionIds: policyVersionIds,
+          method: 'registration',
+          actor: 'self',
+          sourceService: 'libreone',
+          consentTextVersion: consentTextVersion(props.locale),
+          ipAddress: req.ip ?? null,
+          userAgent: req.get('user-agent') ?? null,
+          transaction,
+        });
+        return { newUser, verifyCode };
       });
-      const verifyCode = await verificationController.createVerification(
-        newUser.get('uuid'),
-        props.email,
-      );
 
       // Send email verification
       const emailRes = await verificationController.sendEmailVerificationMessage(
@@ -790,24 +820,17 @@ export class AuthController {
     });
 
     if (!foundUser) {
-      const created = await User.create({
-        uuid: uuidv4(),
-        external_subject_id: payload.sub,
-        email,
+      // no account until the user acknowledges the policies; checkCASInterrupt sends them to /consent.
+      if (!payload.sub) {
+        return errors.badRequest(res, 'No subject provided from external identity provider!');
+      }
+      await holdExternalProfile(payload.sub, email, {
+        external_idp: body.clientName,
         first_name: givenName?.trim() ?? DEFAULT_FIRST_NAME,
         last_name: familyName?.trim() ?? DEFAULT_LAST_NAME,
-        avatar: payload.picture || DEFAULT_AVATAR,
-        disabled: false,
-        expired: false,
-        legacy: false,
-        ip_address: payload.ipaddr,
-        verify_status: 'not_attempted',
-        external_idp: body.clientName,
-        last_access: new Date(),
-        registration_type: 'self'
+        avatar: (payload.picture as string | undefined) || DEFAULT_AVATAR,
+        ip_address: (payload.ipaddr as string | undefined) ?? null,
       });
-
-      EventSubscriberEmitter.emit('user:created', created.get({ plain: true }));
     } else {
       const updated = await foundUser.update({
         external_subject_id: payload.sub,
@@ -848,21 +871,33 @@ export class AuthController {
 
     if (!foundUser) {
       resultingUUID = uuidv4();
-      await User.create({
-        uuid: resultingUUID,
-        email,
-        first_name: first_name?.trim() ?? DEFAULT_FIRST_NAME,
-        last_name: last_name?.trim() ?? DEFAULT_LAST_NAME,
-        user_type,
-        time_zone,
-        avatar: DEFAULT_AVATAR,
-        disabled: false,
-        expired: false,
-        legacy: false,
-        verify_status: 'not_attempted',
-        last_access: new Date(),
-        registration_type: 'api',
-        registration_complete: true,
+      const policyVersionIds = await getRegistrationVersionIds();
+      await sequelize.transaction(async (transaction) => {
+        await User.create({
+          uuid: resultingUUID,
+          email,
+          first_name: first_name?.trim() ?? DEFAULT_FIRST_NAME,
+          last_name: last_name?.trim() ?? DEFAULT_LAST_NAME,
+          user_type,
+          time_zone,
+          avatar: DEFAULT_AVATAR,
+          disabled: false,
+          expired: false,
+          legacy: false,
+          verify_status: 'not_attempted',
+          last_access: new Date(),
+          registration_type: 'api',
+          registration_complete: true,
+        }, { transaction });
+        // Institution records don't count as the user's own acknowledgement; they are prompted at first sign-in.
+        await recordAcceptances({
+          userId: resultingUUID,
+          versionIds: policyVersionIds,
+          method: 'institution',
+          actor: 'institution',
+          sourceService: 'api',
+          transaction,
+        });
       });
     } else {
       return errors.conflict(res, "User already exists", {
@@ -879,7 +914,58 @@ export class AuthController {
     });
   }
 
+  public async acceptSSOConsent(req: Request, res: Response): Promise<Response> {
+    const { token, locale } = req.body as SSOConsentBody;
+    try {
+      const { user, redirectTo } = await acceptConsent({
+        token,
+        locale,
+        ipAddress: req.ip ?? null,
+        userAgent: req.get('user-agent') ?? null,
+      });
+      EventSubscriberEmitter.emit('user:created', user.get({ plain: true }));
+      return res.send({ data: { redirectTo } });
+    } catch (e) {
+      if (e instanceof ConsentTokenError) {
+        return errors.badRequest(res, e.message);
+      }
+      if (e instanceof UniqueConstraintError) {
+        return errors.conflict(res);
+      }
+      throw e;
+    }
+  }
+
+  public async declineSSOConsent(req: Request, res: Response): Promise<Response> {
+    const { token } = req.body as SSOConsentBody;
+    try {
+      await declineConsent(token);
+    } catch (e) {
+      if (e instanceof ConsentTokenError) {
+        return errors.badRequest(res, e.message);
+      }
+      throw e;
+    }
+    return res.send({ data: { redirectTo: `${SELF_BASE}/` } });
+  }
+
   public async checkCASInterrupt(req: Request, res: Response): Promise<Response> {
+    // CAS treats any error or bad body as "no interrupt", so failures must block here instead.
+    try {
+      return await this.evaluateCASInterrupt(req, res);
+    } catch (err) {
+      console.error('[checkCASInterrupt] Failing closed:', err);
+      return res.send({
+        interrupt: true,
+        block: true,
+        ssoEnabled: false,
+        message: 'Sorry, we couldn\'t complete your sign-in right now. Please try again shortly.',
+        links: {},
+      });
+    }
+  }
+
+  private async evaluateCASInterrupt(req: Request, res: Response): Promise<Response> {
     const { registeredService, username } = req.query as CheckCASInterruptQuery;
 
     // Decide which attribute to match a record with
@@ -898,6 +984,21 @@ export class AuthController {
       where: attrMatch,
     });
     if (!foundUser) {
+      // CAS sends `username = IdP sub` for a first-time SSO sign-in held by external-provision.
+      const pending = attrMatch.external_subject_id ? await findLivePending(username) : null;
+      if (pending) {
+        const token = await issueConsentToken(pending, (req.query.service as string | undefined) ?? null);
+        return res.send({
+          interrupt: true,
+          block: false,
+          ssoEnabled: false,
+          message: 'Before we create your LibreOne account, please review and accept our policies.',
+          autoRedirect: true,
+          links: {
+            'Continue': `${SELF_BASE}/consent?${new URLSearchParams({ t: token }).toString()}`,
+          },
+        });
+      }
       return res.send({
         interrupt: true,
         block: true,
@@ -941,6 +1042,25 @@ export class AuthController {
         autoRedirect: true,
         links: {
           'Go': `${SELF_BASE}/api/v1/auth/login?${redirectParams.toString()}`,
+        },
+      });
+    }
+
+    /**
+     * LibreOne app sign-in (or none) is gated by the SSR/API checks instead: interrupting it would
+     * leave /interrupt/policies with no LibreOne session to accept with and cause a loop.
+     */
+    const isExternalService = !!registeredService && registeredService !== CAS_CALLBACK;
+    if (isExternalService && hasRequiredPolicies(await getPolicyStatus(foundUser.uuid))) {
+      const policyParams = new URLSearchParams(req.query.service ? { service_url: req.query.service as string } : {});
+      return res.send({
+        interrupt: true,
+        block: false,
+        ssoEnabled: true,
+        message: 'We\'ve updated our policies. Please review them to continue.',
+        autoRedirect: true,
+        links: {
+          'Go': `${SELF_BASE}/interrupt/policies?${policyParams.toString()}`,
         },
       });
     }

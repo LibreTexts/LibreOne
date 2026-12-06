@@ -15,6 +15,7 @@ import { eventSubscribersRouter } from './event-subscribers';
 import { storeRouter } from './store';
 import { appLicensesRouter } from './app-licenses';
 import { snsEventsRouter } from './sns-events';
+import { policiesRouter } from './policies';
 const APIRouter = express.Router();
 
 APIRouter.use('/api-users', apiUsersRouter);
@@ -27,6 +28,7 @@ APIRouter.use('/languages', languagesRouter);
 APIRouter.use('/organizations', organizationsRouter);
 APIRouter.use('/organization-systems', organizationSystemsRouter);
 APIRouter.use('/permissions', permissionsRouter);
+APIRouter.use('/policies', policiesRouter);
 APIRouter.use('/services', servicesRouter);
 APIRouter.use('/sns', snsEventsRouter);
 APIRouter.use('/users', usersRouter);

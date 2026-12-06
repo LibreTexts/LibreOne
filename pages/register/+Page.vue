@@ -51,6 +51,8 @@ const props = usePageProps<{
   recoveryURL: string;
   googleRegisterURL: string;
   microsoftRegisterURL: string;
+  termsURL: string;
+  privacyURL: string;
   serviceURL?: string;
 }>();
 

@@ -13,6 +13,7 @@ export type APIUserIDParams = {
 export type APIUserAuthCheckOutput = {
   isAuthorized: boolean;
   permissions: APIUserPermission[];
+  apiUserID?: number;
 };
 
 export type CreateAPIUserBody = {
