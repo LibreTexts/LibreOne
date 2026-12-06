@@ -9,9 +9,13 @@ import { getPolicyStatus } from '@server/services/policies';
  */
 async function registeredReturnURL(serviceURL: string | null): Promise<string | null> {
   if (!serviceURL) return null;
-  // Base-relative parse rejects //host and /\host, which browsers treat as other origins.
+  // Base-relative parse rejects //host and /\host, but dot segments can still normalize to
+  // a `//host` path (`/.//bad.com`), which browsers treat as another origin.
   const local = new URL(serviceURL, 'http://local');
-  if (local.origin === 'http://local') return `${local.pathname}${local.search}`;
+  if (local.origin === 'http://local') {
+    const path = `${local.pathname}${local.search}`;
+    return path.startsWith('//') ? null : path;
+  }
   if (!isValidServiceURIForRedirect(serviceURL)) return null;
   const service = new URL(serviceURL);
   const candidates = [service.href, service.searchParams.get('redirect_uri') ?? ''];
