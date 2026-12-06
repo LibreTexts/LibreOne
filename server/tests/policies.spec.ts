@@ -140,6 +140,15 @@ describe('policies service', () => {
       const statuses = await getPolicyStatus(user, D('2026-12-02T00:00:00Z'));
       expect(statuses.map((s) => s.status)).to.deep.equal(['required', 'required']);
       expect(statuses.find((s) => s.document_type === 'terms_of_service')?.required_version?.id).to.equal(tos.id);
+
+      await recordAcceptances({
+        userId: user, versionIds: [tos.id, pp.id], method: 'reacceptance_prompt', actor: 'self', sourceService: 'libreone',
+        now: D('2026-12-02T00:00:00Z'),
+      });
+      expect(await statusOf(user, D('2026-12-03T00:00:00Z'))).to.deep.equal({
+        privacy_policy: 'current',
+        terms_of_service: 'current',
+      });
     });
 
     it('treats legacy users with no records as current before anything material takes effect', async () => {

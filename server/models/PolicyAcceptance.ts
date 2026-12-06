@@ -26,9 +26,9 @@ export type PolicyAcceptanceActor = 'self' | 'institution';
 @Table({
   indexes: [
     {
-      name: 'policy_acceptances_user_version_unique',
+      name: 'policy_acceptances_user_version_actor_unique',
       unique: true,
-      fields: ['user_id', 'document_version_id'],
+      fields: ['user_id', 'document_version_id', 'actor'],
     },
     {
       name: 'policy_acceptances_user_type_accepted',

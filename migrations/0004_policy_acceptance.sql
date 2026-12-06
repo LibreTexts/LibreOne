@@ -48,7 +48,8 @@ CREATE TABLE `policy_acceptances` (
   `created_at` DATETIME NOT NULL,
   PRIMARY KEY (`id`),
   -- NULL user_id (form acknowledgements) is exempt from uniqueness in MySQL.
-  UNIQUE KEY `policy_acceptances_user_version_unique` (`user_id`, `document_version_id`),
+  -- actor is in the key so a self acceptance can follow an institution one for the same version.
+  UNIQUE KEY `policy_acceptances_user_version_actor_unique` (`user_id`, `document_version_id`, `actor`),
   KEY `policy_acceptances_user_type_accepted` (`user_id`, `document_type`, `accepted_at`),
   KEY `policy_acceptances_accepted_at` (`accepted_at`),
   CONSTRAINT `policy_acceptances_version_fk` FOREIGN KEY (`document_version_id`) REFERENCES `policy_document_versions` (`id`)
