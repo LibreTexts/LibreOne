@@ -23,7 +23,7 @@ import { Application, ResetPasswordToken, sequelize, Session, User, UserApplicat
 import { EmailVerificationController } from './EmailVerificationController';
 import { MailController } from './MailController';
 import { emailTemplates } from '../emails/templates';
-import { DEFAULT_AVATAR, UUID_V4_REGEX } from './UserController';
+import { DEFAULT_AVATAR, UUID_V4_REGEX, syncIdPAvatar } from './UserController';
 import { DEFAULT_FIRST_NAME, DEFAULT_LAST_NAME, getPrettyDefaultAccessString, getProductionURL } from '../helpers';
 import errors from '../errors';
 import type { CookieOptions, Request, Response } from 'express';
@@ -780,6 +780,9 @@ export class AuthController {
       return errors.badRequest(res, 'No email provided from external identity provider!');
     }
 
+    const picture = typeof payload.picture === 'string' ? payload.picture : undefined;
+    const accessToken = body.principalAttributes.access_token?.[0] ?? null;
+
     const foundUser = await User.findOne({
       where: {
         [Op.or]: [
@@ -796,7 +799,8 @@ export class AuthController {
         email,
         first_name: givenName?.trim() ?? DEFAULT_FIRST_NAME,
         last_name: familyName?.trim() ?? DEFAULT_LAST_NAME,
-        avatar: payload.picture || DEFAULT_AVATAR,
+        avatar: DEFAULT_AVATAR,
+        avatar_source: 'idp',
         disabled: false,
         expired: false,
         legacy: false,
@@ -806,6 +810,7 @@ export class AuthController {
         last_access: new Date(),
         registration_type: 'self'
       });
+      await syncIdPAvatar(created, body.clientName, picture, accessToken);
 
       EventSubscriberEmitter.emit('user:created', created.get({ plain: true }));
     } else {
@@ -814,13 +819,13 @@ export class AuthController {
         email,
         first_name: givenName?.trim() ?? DEFAULT_FIRST_NAME,
         last_name: familyName?.trim() ?? DEFAULT_LAST_NAME,
-        avatar: payload.picture || DEFAULT_AVATAR,
         disabled: false,
         expired: false,
         ip_address: payload.ipaddr,
         external_idp: body.clientName,
         last_access: new Date(),
       });
+      await syncIdPAvatar(updated, body.clientName, picture, accessToken);
 
       EventSubscriberEmitter.emit('user:updated', updated.get({ plain: true }));
     }

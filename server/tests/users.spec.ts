@@ -1,12 +1,15 @@
+import fs from 'fs';
 import path, { dirname } from 'path';
 import { fileURLToPath } from 'url';
 import _ from 'lodash';
-import { after, describe, it } from 'mocha';
+import { after, afterEach, describe, it } from 'mocha';
 import { expect } from 'chai';
 import { mockClient } from 'aws-sdk-client-mock';
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import axios, { AxiosError } from 'axios';
+import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 import { Op } from 'sequelize';
 import { server } from '..';
@@ -26,7 +29,7 @@ import {
   UserOrganization,
   VerificationRequest,
 } from '../models';
-import { DEFAULT_AVATAR } from '../controllers/UserController';
+import { DEFAULT_AVATAR, syncIdPAvatar } from '../controllers/UserController';
 import { EmailVerificationController } from '../controllers/EmailVerificationController';
 import { createSessionCookiesForTest, destroyTestSessions, testAppData } from './test-helpers';
 
@@ -1805,7 +1808,99 @@ describe('Users', async () => {
       expect(response.status).to.equal(200);
       const updatedUser = await User.findOne({ where: { uuid: user1.uuid } });
       expect(updatedUser?.avatar).to.exist;
+      expect(updatedUser?.avatar_source).to.equal('upload');
       s3Mock.restore();
+    });
+    it('should reset an uploaded avatar to default and delete the stored image', async () => {
+      const s3Mock = mockClient(S3Client).on(DeleteObjectCommand).resolves({});
+      const user1 = await User.create({
+        uuid: uuidv4(),
+        email: 'info@libretexts.org',
+        avatar: `https://${process.env.AWS_AVATARS_DOMAIN}/avatars/test.png?v=1`,
+        avatar_source: 'upload',
+      });
+
+      const response = await request(server)
+        .delete(`/api/v1/users/${user1.uuid}/avatar`)
+        .set('Cookie', await createSessionCookiesForTest(user1.uuid));
+
+      expect(response.status).to.equal(200);
+      expect(s3Mock.commandCalls(DeleteObjectCommand)[0]?.args[0].input.Key).to.equal('avatars/test.png');
+      await user1.reload();
+      expect(user1.avatar).to.equal(DEFAULT_AVATAR);
+      expect(user1.avatar_source).to.equal('default');
+      s3Mock.restore();
+    });
+    it('should reset an IdP user avatar back to the IdP source', async () => {
+      const user1 = await User.create({
+        uuid: uuidv4(),
+        email: 'info@libretexts.org',
+        external_subject_id: 'ms-subject-1',
+        external_idp: 'MicrosoftActiveDirectory',
+        avatar_source: 'upload',
+      });
+
+      const response = await request(server)
+        .delete(`/api/v1/users/${user1.uuid}/avatar`)
+        .set('Cookie', await createSessionCookiesForTest(user1.uuid));
+
+      expect(response.status).to.equal(200);
+      await user1.reload();
+      expect(user1.avatar_source).to.equal('idp');
+    });
+    describe('syncIdPAvatar', () => {
+      const testImage = () => fs.readFileSync(path.resolve(__dirname, 'test-avatar.png'));
+      afterEach(() => sinon.restore());
+
+      it('should not touch an uploaded avatar', async () => {
+        const getStub = sinon.stub(axios, 'get');
+        const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org', avatar: 'kept', avatar_source: 'upload' });
+        await syncIdPAvatar(user1, 'MicrosoftActiveDirectory', undefined, 'token');
+        expect(getStub.called).to.be.false;
+        expect(user1.avatar).to.equal('kept');
+      });
+      it('should fetch the Microsoft Graph photo with the access token and store it', async () => {
+        const s3Mock = mockClient(S3Client).on(PutObjectCommand).resolves({ $metadata: { httpStatusCode: 200 } });
+        const getStub = sinon.stub(axios, 'get').resolves({ data: testImage() });
+        const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org', avatar_source: 'idp' });
+        await syncIdPAvatar(user1, 'MicrosoftActiveDirectory', undefined, 'token');
+        expect(getStub.firstCall.args[0]).to.equal('https://graph.microsoft.com/v1.0/me/photo/$value');
+        expect(getStub.firstCall.args[1]?.headers).to.deep.equal({ Authorization: 'Bearer token' });
+        expect(s3Mock.commandCalls(PutObjectCommand)).to.have.length(1);
+        await user1.reload();
+        expect(user1.avatar).to.match(new RegExp(`^https://${process.env.AWS_AVATARS_DOMAIN}/avatars/${user1.uuid}\\.png\\?v=\\d+$`));
+        s3Mock.restore();
+      });
+      it('should unwrap the base64 token JSON CAS sends for Microsoft', async () => {
+        const s3Mock = mockClient(S3Client).on(PutObjectCommand).resolves({ $metadata: { httpStatusCode: 200 } });
+        const getStub = sinon.stub(axios, 'get').resolves({ data: testImage() });
+        const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org', avatar_source: 'idp' });
+        const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2ln';
+        const casValue = Buffer.from(JSON.stringify({
+          access_token: jwt,
+          scope: 'email openid profile User.Read',
+          token_type: 'Bearer',
+          expires_in: 3600,
+        })).toString('base64');
+        await syncIdPAvatar(user1, 'MicrosoftActiveDirectory', undefined, casValue);
+        expect(getStub.firstCall.args[1]?.headers).to.deep.equal({ Authorization: `Bearer ${jwt}` });
+        s3Mock.restore();
+      });
+      it('should request a 500px Google photo', async () => {
+        const s3Mock = mockClient(S3Client).on(PutObjectCommand).resolves({ $metadata: { httpStatusCode: 200 } });
+        const getStub = sinon.stub(axios, 'get').resolves({ data: testImage() });
+        const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org', avatar_source: 'idp' });
+        await syncIdPAvatar(user1, 'GoogleWorkspace', 'https://lh3.googleusercontent.com/a/abc=s96-c', null);
+        expect(getStub.firstCall.args[0]).to.equal('https://lh3.googleusercontent.com/a/abc=s500-c');
+        s3Mock.restore();
+      });
+      it('should keep the current avatar when the IdP has no photo', async () => {
+        sinon.stub(axios, 'get').rejects(new AxiosError('Not Found', '404', undefined, undefined, { status: 404 } as never));
+        const user1 = await User.create({ uuid: uuidv4(), email: 'info@libretexts.org', avatar: 'kept', avatar_source: 'idp' });
+        await syncIdPAvatar(user1, 'MicrosoftActiveDirectory', undefined, 'token');
+        await user1.reload();
+        expect(user1.avatar).to.equal('kept');
+      });
     });
     it('should update user time zone', async () => {
       const user1 = await User.create({
