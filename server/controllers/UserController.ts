@@ -1002,6 +1002,7 @@ export class UserController {
       time_zone: foundUser.time_zone || '',
       verify_status: foundUser.verify_status,
       picture: foundUser.avatar || DEFAULT_AVATAR,
+      avatar: foundUser.avatar || DEFAULT_AVATAR, // CAS claims-map picture=avatar reads this; without it CAS falls back to the delegated IdP's raw picture
       lang: foundUser.get('language')?.tag || 'en-US',
       academy_online: foundUser.get('academy_online') || 0,
     });
