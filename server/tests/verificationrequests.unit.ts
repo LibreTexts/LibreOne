@@ -1,5 +1,6 @@
 import { after, afterEach, describe, it } from 'mocha';
 import { expect } from 'chai';
+import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 import { server } from '..';
 import {
@@ -49,6 +50,26 @@ describe('VerificationRequestController', async () => {
   });
 
   describe('UPDATE', () => {
+    describe('updateVerificationRequest', () => {
+      it('should reject approval without approved_applications and change nothing', async () => {
+        const origRequest = await VerificationRequest.create({
+          user_id: user1.uuid,
+          status: 'open',
+          bio_url: 'https://libretexts.org',
+        });
+        const res = { status: sinon.stub().returnsThis(), send: sinon.stub().returnsThis() };
+        const req = { params: { verificationRequestID: origRequest.id }, body: { effect: 'approve' } };
+
+        // @ts-ignore
+        await controller.updateVerificationRequest(req, res);
+
+        expect(res.status.calledOnceWith(400)).to.be.true;
+        await origRequest.reload();
+        await user1.reload();
+        expect(origRequest.get('status')).to.equal('open');
+        expect(user1.get('verify_status')).to.not.equal('verified');
+      });
+    });
     describe('updateVerificationRequestByUser', () => {
       it('should return null if not found', async () => {
         const props = { bio_url: 'https://one.libretexts.org' };

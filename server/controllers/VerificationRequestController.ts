@@ -165,6 +165,11 @@ export class VerificationRequestController {
     if (props.effect === 'request_change' && props.approved_applications?.length) {
       return errors.badRequest(res);
     }
+    // Validate before the transaction: an error response inside it would still commit.
+    if (props.effect === 'approve' && !props.approved_applications) {
+      return errors.badRequest(res);
+    }
+    const approvedAppIDs = props.approved_applications ?? [];
 
     const foundAccessReq = await AccessRequest.findOne({
       where: { verification_request_id: foundReq.id },
@@ -229,16 +234,13 @@ export class VerificationRequestController {
         }, { validate: true, transaction });
 
       // process application access
-      if (!props.approved_applications) {
-        return errors.badRequest(res);
-      }
       const approvedApps = await Application.findAll({
-        where: { id: { [Op.in]: props.approved_applications } },
+        where: { id: { [Op.in]: approvedAppIDs } },
       });
-      if (props.approved_applications.length !== approvedApps.length) {
+      if (approvedAppIDs.length !== approvedApps.length) {
         console.warn({
           msg: 'Number of found applications does not match number of provided approved application identifiers.',
-          approvedApplications: props.approved_applications,
+          approvedApplications: approvedAppIDs,
           foundApplications: approvedApps.map((a) => a.get()),
         });
       }
