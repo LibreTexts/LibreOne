@@ -125,13 +125,14 @@ export async function publishVersion(params: PublishVersionParams): Promise<Poli
 const VERSION_CACHE_MS = process.env.NODE_ENV === 'test' ? 0 : 60_000;
 let versionCache: { expires: number; versions: Promise<PolicyDocumentVersion[]> } | null = null;
 
+// Monotonic so a wall-clock jump (or a faked Date in tests) cannot pin a stale cache.
 function loadVersions(): Promise<PolicyDocumentVersion[]> {
-  if (!versionCache || versionCache.expires <= Date.now()) {
+  if (!versionCache || versionCache.expires <= performance.now()) {
     const versions = PolicyDocumentVersion.findAll({
       attributes: PUBLIC_VERSION_ATTRIBUTES,
       order: [['published_at', 'DESC'], ['id', 'DESC']],
     });
-    versionCache = { expires: Date.now() + VERSION_CACHE_MS, versions };
+    versionCache = { expires: performance.now() + VERSION_CACHE_MS, versions };
     versions.catch(() => { versionCache = null; });
   }
   return versionCache.versions;
