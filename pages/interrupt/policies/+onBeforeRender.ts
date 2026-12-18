@@ -4,8 +4,10 @@ import { Application } from '@server/models';
 import { getPolicyStatus } from '@server/services/policies';
 
 /**
- * Returns serviceURL only if it's a LibreOne path (from the SSR gate), or a *.libretexts.org URL
- * that (or whose OAuth redirect_uri) starts with a registered application's CAS service URL.
+ * Returns serviceURL only if it's a LibreOne path (from the SSR gate) or an OAuth authorize URL whose
+ * redirect_uri starts with a registered application's CAS service URL. A bare service URL (CAS often
+ * reduces OIDC sign-ins to the client's callback) can't be resumed without code/state or a ticket,
+ * so it returns that application's main_url instead.
  */
 async function registeredReturnURL(serviceURL: string | null): Promise<string | null> {
   if (!serviceURL) return null;
@@ -18,10 +20,12 @@ async function registeredReturnURL(serviceURL: string | null): Promise<string | 
   }
   if (!isValidServiceURIForRedirect(serviceURL)) return null;
   const service = new URL(serviceURL);
-  const candidates = [service.href, service.searchParams.get('redirect_uri') ?? ''];
-  const apps = await Application.findAll({ attributes: ['cas_service_url'] });
-  const matches = apps.some((a) => a.cas_service_url && candidates.some((c) => c.startsWith(a.cas_service_url)));
-  return matches ? service.href : null;
+  const redirectURI = service.searchParams.get('redirect_uri');
+  const target = redirectURI ?? service.href;
+  const apps = await Application.findAll({ attributes: ['cas_service_url', 'main_url'] });
+  const app = apps.find((a) => a.cas_service_url && target.startsWith(a.cas_service_url));
+  if (!app) return null;
+  return redirectURI ? service.href : app.main_url;
 }
 
 export default async function onBeforeRender(pageContext: PageContextServer) {
