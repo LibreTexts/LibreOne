@@ -10,7 +10,6 @@ import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import axios, { AxiosError } from 'axios';
-import sinon from 'sinon';
 import { v4 as uuidv4 } from 'uuid';
 import { Op } from 'sequelize';
 import { server } from '..';

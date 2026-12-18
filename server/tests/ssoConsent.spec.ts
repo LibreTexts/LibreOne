@@ -8,6 +8,7 @@ import type { PageContextServer } from 'vike/types';
 import { server } from '..';
 import policyPageHook from '../../pages/interrupt/policies/+onBeforeRender';
 import {
+  Application,
   APIUser,
   APIUserPermissionConfig,
   LoginEvent,
@@ -19,7 +20,7 @@ import {
 import { holdExternalProfile, issueConsentToken } from '../services/ssoConsent';
 import { recordAcceptances } from '../services/policies';
 import { getProductionURL } from '../helpers';
-import { seedLegacyAnd2026Policies } from './test-helpers';
+import { seedLegacyAnd2026Policies, testAppData } from './test-helpers';
 
 const SUB = 'google-sub-1234567890';
 const EMAIL = 'sso-consent@example.edu';
@@ -231,6 +232,35 @@ describe('Consent at account creation (SSO and auto-provision)', () => {
       expect(await returnTo('/.//evil.com')).to.equal('/home');
       expect(await returnTo('/a/..//evil.com')).to.equal('/home');
       expect(await returnTo('/profile?tab=1')).to.equal('/profile?tab=1');
+    });
+
+    it('resumes an OAuth authorize URL but sends a bare service callback to the app', async () => {
+      const user = await settledUser();
+      at(EFFECTIVE);
+      const app = await Application.create(testAppData({
+        main_url: 'https://commons.libretexts.org',
+        cas_service_url: 'https://commons.libretexts.org/api/v1/oidc/libretexts',
+      }));
+      const returnTo = async (service_url: string) => {
+        const res = await policyPageHook({
+          user: { uuid: user.uuid },
+          urlOriginal: '/interrupt/policies',
+          urlParsed: { search: { service_url } },
+        } as unknown as PageContextServer);
+        return (res.pageContext as { pageProps: { returnTo: string } }).pageProps.returnTo;
+      };
+      try {
+        const authorize = `https://sso.libretexts.org/cas/oidc/authorize?${new URLSearchParams({
+          client_id: 'commons',
+          redirect_uri: app.cas_service_url,
+          state: 'abc',
+        })}`;
+        expect(await returnTo(authorize)).to.equal(authorize);
+        expect(await returnTo(app.cas_service_url)).to.equal('https://commons.libretexts.org');
+        expect(await returnTo('https://unregistered.libretexts.org/cb')).to.equal('/home');
+      } finally {
+        await app.destroy();
+      }
     });
 
     it('does not gate one second before effective_at', async () => {
