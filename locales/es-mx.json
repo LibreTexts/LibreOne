@@ -60,7 +60,7 @@
     "resetpassword": "Restablecer contraseña",
     "resetpassword_friendly": "Restablecer su contraseña",
     "verify_header": "Revisa tu correo",
-    "verify_message": "Ingresa el código de 6 dígitos que enviamos a {email}, o usa el enlace del correo.",
+    "verify_message": "Ingresa el código de 6 dígitos que enviamos a {email}.",
     "verify_code": "Código de Verificación",
     "verify_invalid": "Ese código es incorrecto o ya venció.",
     "verify_incomplete": "Ingresa el código de 6 dígitos.",
