@@ -71,7 +71,7 @@
     "resetpassword": "Reset password",
     "resetpassword_friendly": "Reset your password",
     "verify_header": "Check your email",
-    "verify_message": "Enter the 6-digit code we sent to {email}, or use the link in the email.",
+    "verify_message": "Enter the 6-digit code we sent to {email}.",
     "verify_code": "Confirmation Code",
     "verify_invalid": "That code is incorrect or has expired.",
     "verify_incomplete": "Enter the 6-digit code.",
