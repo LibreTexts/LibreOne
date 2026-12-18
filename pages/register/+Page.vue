@@ -8,6 +8,8 @@
     <AccountStep
       v-if="stage === 'account'"
       :login-url="props.loginURL || ''"
+      :terms-url="props.termsURL"
+      :privacy-url="props.privacyURL"
       :google-register-url="props.googleRegisterURL || ''"
       :microsoft-register-url="props.microsoftRegisterURL || ''"
       :initial-first-name="account.firstName"
@@ -34,6 +36,7 @@
 
 <script lang="ts" setup>
   import { onMounted, reactive, ref } from 'vue';
+  import { useI18n } from 'vue-i18n';
   import { AxiosError } from 'axios';
   import { useAxios } from '@renderer/useAxios';
   import { usePageProps } from '@renderer/usePageProps';
@@ -50,11 +53,12 @@
     googleRegisterURL: string;
     microsoftRegisterURL: string;
     termsURL: string;
-  privacyURL: string;
-  serviceURL?: string;
+    privacyURL: string;
+    serviceURL?: string;
   }>();
 
   const axios = useAxios();
+  const { locale } = useI18n();
   const stage = ref<'account' | 'profile' | 'verify'>('account');
   const creating = ref(false);
   const createError = ref(false);
@@ -123,6 +127,10 @@
         lang: profile.lang,
         time_zone: profile.timeZone,
         mktg_email_opt_in: profile.marketingOptIn,
+        // AccountStep does not continue until both boxes are checked.
+        accept_terms: true,
+        acknowledge_privacy: true,
+        locale: locale.value,
         ...(profile.organizationId
           ? { organization_id: profile.organizationId }
           : { use_default_organization: true }),
