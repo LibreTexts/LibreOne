@@ -17,7 +17,6 @@ import {
   User,
   UserApplication, UserOrganization,
 } from '../models';
-import sinon from 'sinon';
 import { EmailVerificationController } from '../controllers/EmailVerificationController';
 import { MailController } from '../controllers/MailController';
 import { consentTextVersion } from '../services/policies';
@@ -31,7 +30,7 @@ import {
 const registerAndGetPendingCookie = async (email: string): Promise<string> => {
   const response = await request(server)
     .post('/api/v1/auth/register')
-    .send({ email, password: 'ThisIsASuperStrongPassword!' });
+    .send({ email, password: 'ThisIsASuperStrongPassword!', ...CONSENT });
   const cookies: string[] = response.get('Set-Cookie') ?? [];
   const pending = cookies.find((c) => c.startsWith('one_pending_registration='));
   expect(pending).to.exist;
@@ -160,6 +159,7 @@ describe('Authentication and Authorization', async () => {
           time_zone: 'America/Los_Angeles',
           mktg_email_opt_in: true,
           organization_id: org.id,
+          ...CONSENT,
         });
 
       expect(response.status).to.equal(201);
@@ -223,7 +223,7 @@ describe('Authentication and Authorization', async () => {
 
       const response = await request(server)
         .post('/api/v1/auth/register')
-        .send({ email: 'info@libretexts.org', password: 'ADifferentStrongPassword!9' });
+        .send({ email: 'info@libretexts.org', password: 'ADifferentStrongPassword!9', ...CONSENT });
       expect(response.status).to.equal(429);
       expect(await codeFor('info@libretexts.org')).to.equal(firstCode);
     });
@@ -237,7 +237,7 @@ describe('Authentication and Authorization', async () => {
 
       const response = await request(server)
         .post('/api/v1/auth/register')
-        .send({ email: 'info@libretexts.org', password: 'ADifferentStrongPassword!9' });
+        .send({ email: 'info@libretexts.org', password: 'ADifferentStrongPassword!9', ...CONSENT });
       expect(response.status).to.equal(409);
     });
     it('should not let anyone register over an admin-disabled account', async () => {
@@ -250,7 +250,7 @@ describe('Authentication and Authorization', async () => {
 
       const response = await request(server)
         .post('/api/v1/auth/register')
-        .send({ email: 'info@libretexts.org', password: 'ADifferentStrongPassword!9' });
+        .send({ email: 'info@libretexts.org', password: 'ADifferentStrongPassword!9', ...CONSENT });
       expect(response.status).to.equal(409);
     });
     it('should not let an earlier browser redeem a code from a later registration', async () => {
@@ -305,7 +305,7 @@ describe('Authentication and Authorization', async () => {
     it('should register and verify a mixed-case address in canonical form', async () => {
       const response = await request(server)
         .post('/api/v1/auth/register')
-        .send({ email: '  Info.User@LibreTexts.ORG ', password: 'ThisIsASuperStrongPassword!' });
+        .send({ email: '  Info.User@LibreTexts.ORG ', password: 'ThisIsASuperStrongPassword!', ...CONSENT });
 
       expect(response.status).to.equal(201);
       const cookie = (response.get('Set-Cookie') ?? [])
@@ -339,7 +339,7 @@ describe('Authentication and Authorization', async () => {
       });
       const response = await request(server)
         .post('/api/v1/auth/register')
-        .send({ email: 'Info@LibreTexts.ORG', password: 'ThisIsASuperStrongPassword!' });
+        .send({ email: 'Info@LibreTexts.ORG', password: 'ThisIsASuperStrongPassword!', ...CONSENT });
 
       expect(response.status).to.equal(409);
     });

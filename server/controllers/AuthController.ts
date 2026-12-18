@@ -562,35 +562,33 @@ export class AuthController {
         ip_address: ip,
       };
 
-      const { newUser, verifyCode } = await sequelize.transaction(async (transaction) => {
-      let newUser: User;
-      if (existing) {
-        // Updated in place: many tables reference users without a declared onDelete.
-        newUser = await existing.update(profile);
-        await UserOrganization.destroy({ where: { user_id: newUser.uuid } });
-      } else {
-        newUser = await User.create({
-          uuid: uuidv4(),
-          email: props.email,
-          ...profile,
-          disabled: true,
-          expired: false,
-          legacy: false,
-          verify_status: 'not_attempted',
-          registration_type: 'self',
-        }, { transaction });
-      }
-      // Set before sending mail so a failed send still lets this browser resume and resend.
-      await this.attachPendingRegistrationCookie(res, newUser.uuid, hashed);
+      const { newUser } = await sequelize.transaction(async (transaction) => {
+        let newUser: User;
+        if (existing) {
+          // Updated in place: many tables reference users without a declared onDelete.
+          newUser = await existing.update(profile, { transaction });
+          await UserOrganization.destroy({ where: { user_id: newUser.uuid }, transaction });
+        } else {
+          newUser = await User.create({
+            uuid: uuidv4(),
+            email: props.email,
+            ...profile,
+            disabled: true,
+            expired: false,
+            legacy: false,
+            verify_status: 'not_attempted',
+            registration_type: 'self',
+          }, { transaction });
+        }
 
-      if (organizationId) {
-        await UserOrganization.create({
-          user_id: newUser.uuid,
-          organization_id: organizationId,
-        });
-      }
+        if (organizationId) {
+          await UserOrganization.create({
+            user_id: newUser.uuid,
+            organization_id: organizationId,
+          }, { transaction });
+        }
 
-      await recordAcceptances({
+        await recordAcceptances({
           userId: newUser.get('uuid'),
           versionIds: policyVersionIds,
           method: 'registration',
@@ -602,18 +600,21 @@ export class AuthController {
           transaction,
         });
 
-      // No-op when unchanged, so this also clears a previous attempt's opt-in.
-      await recordConsentChange({
-        user: newUser,
-        newValue: Boolean(props.mktg_email_opt_in),
-        source: 'REGISTRATION',
-        reason: 'INITIAL_REGISTRATION',
-        actorUserUuid: newUser.uuid,
+        // No-op when unchanged, so this also clears a previous attempt's opt-in.
+        await recordConsentChange({
+          user: newUser,
+          newValue: Boolean(props.mktg_email_opt_in),
+          source: 'REGISTRATION',
+          reason: 'INITIAL_REGISTRATION',
+          actorUserUuid: newUser.uuid,
+          transaction,
+        });
+
+        return { newUser };
       });
 
-      return { newUser, verifyCode: null };
-    });
-
+      // Set before sending mail so a failed send still lets this browser resume and resend.
+      await this.attachPendingRegistrationCookie(res, newUser.uuid, hashed);
       await this.issueVerificationEmail(newUser.uuid, props.email);
 
       const resourceURL = `${getProductionURL()}/api/v1/users/${newUser.get('uuid')}`;
@@ -1001,7 +1002,7 @@ export class AuthController {
 
     const getEmailFromPayload = (clientName: string, payload: JWTPayload): string | null => {
       let email: string | null = null;
-      
+
       if (clientName === 'GoogleWorkspace') {
         email = payload.email as string;
       }
@@ -1341,7 +1342,7 @@ export class AuthController {
     // If app's default access is not 'all', we need to check if the user has access to it
     if (foundApp.default_access !== 'all') {
       let hasAccess = false;
-      
+
       // Check if app has group-based access that user matches
       if (foundApp.default_access === 'instructors' && foundUser.user_type === 'instructor') {
         hasAccess = true; // Instructor only apps
@@ -1358,7 +1359,7 @@ export class AuthController {
         },
       });
       if (foundUserApp) {
-        hasAccess = true; 
+        hasAccess = true;
       }
 
       if (!hasAccess) {

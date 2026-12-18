@@ -74,6 +74,7 @@
     "email_taken": "Ya existe una cuenta con ese correo.",
     "email_required": "El correo es obligatorio",
     "email_invalid": "Ingresa un correo válido",
+    "consent_required": "Marca ambas casillas para continuar.",
     "password_short": "La contraseña debe tener al menos 8 caracteres",
     "password_weak": "Elige una contraseña más segura",
     "password_placeholder": "Al menos 8 caracteres",

@@ -159,6 +159,22 @@
       </p>
     </div>
 
+    <div>
+      <PolicyConsentChecks
+        v-model:acceptTerms="acceptTerms"
+        v-model:acknowledgePrivacy="acknowledgePrivacy"
+        :termsURL="termsUrl"
+        :privacyURL="privacyUrl"
+      />
+      <p
+        v-if="consentError"
+        class="text-sm font-medium text-error"
+        role="alert"
+      >
+        {{ consentError }}
+      </p>
+    </div>
+
     <p
       v-if="unknownError"
       class="text-sm font-medium text-error"
@@ -176,33 +192,6 @@
     >
       {{ $t('common.continue') }}
     </Button>
-
-    <i18n-t
-      keypath="register.legalnotice"
-      tag="p"
-      class="text-sm leading-normal text-zinc-600"
-    >
-      <template #privpolicy>
-        <a
-          href="https://libretexts.org/privacy"
-          target="_blank"
-          rel="noreferrer"
-          class="text-primary"
-        >
-          {{ $t('common.privpolicy') }}
-        </a>
-      </template>
-      <template #tos>
-        <a
-          href="https://libretexts.org/terms-of-service/"
-          target="_blank"
-          rel="noreferrer"
-          class="text-primary"
-        >
-          {{ $t('common.tos') }}
-        </a>
-      </template>
-    </i18n-t>
 
     <p class="text-center text-sm text-zinc-600 md:hidden">
       <i18n-t keypath="register.existingaccount_prompt">
@@ -224,10 +213,13 @@
   import { Button, Heading, Input } from '@libretexts/davis-vue';
   import { useAxios } from '@renderer/useAxios';
   import { getPasswordStrength } from '@renderer/utils/auth';
+  import PolicyConsentChecks from '@components/policies/PolicyConsentChecks.vue';
   import type { RegistrationAccount } from './types';
 
   const props = defineProps<{
     loginUrl: string;
+    termsUrl: string;
+    privacyUrl: string;
     googleRegisterUrl: string;
     microsoftRegisterUrl: string;
     initialFirstName?: string;
@@ -255,6 +247,9 @@
   const lastNameError = ref('');
   const emailError = ref('');
   const passwordError = ref('');
+  const acceptTerms = ref(false);
+  const acknowledgePrivacy = ref(false);
+  const consentError = ref('');
 
   const passStrength = computed(() => getPasswordStrength(password.value));
   const filledBars = computed(() => {
@@ -278,6 +273,7 @@
     lastNameError.value = '';
     emailError.value = '';
     passwordError.value = '';
+    consentError.value = '';
     accountExists.value = false;
     unknownError.value = false;
   }
@@ -305,6 +301,10 @@
       valid = false;
     } else if (passStrength.value < 3) {
       passwordError.value = t('register.password_weak');
+      valid = false;
+    }
+    if (!acceptTerms.value || !acknowledgePrivacy.value) {
+      consentError.value = t('register.consent_required');
       valid = false;
     }
     return valid;
