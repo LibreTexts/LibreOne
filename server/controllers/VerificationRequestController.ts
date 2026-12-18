@@ -269,8 +269,6 @@ export class VerificationRequestController {
       ];
 
       await Promise.all(webhookPromises); // Both calls return false and log if failed, so one shouldn't affect the other
-      
-      EventSubscriberEmitter.emit('user:updated', foundUser.get({ plain: true }));
 
       await this.sendUserRequestApprovedNotification(
         foundUser.get('email'),
@@ -279,6 +277,11 @@ export class VerificationRequestController {
       );
       return foundReq;
     });
+
+    // Emit after commit: subscribers reload the user and must see the approved state.
+    if (props.effect === 'approve') {
+      EventSubscriberEmitter.emit('user:updated', foundUser.get({ plain: true }));
+    }
 
     return res.send({ data: foundReq.get() });
   }

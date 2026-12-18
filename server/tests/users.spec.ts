@@ -31,6 +31,7 @@ import {
 } from '../models';
 import { DEFAULT_AVATAR, syncIdPAvatar } from '../controllers/UserController';
 import { EmailVerificationController } from '../controllers/EmailVerificationController';
+import { EventSubscriberEmitter, withUserOrganizations } from '../events/EventSubscriberEmitter';
 import { createSessionCookiesForTest, destroyTestSessions, testAppData } from './test-helpers';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -1154,12 +1155,15 @@ describe('Users', async () => {
         email: 'info@libretexts.org',
       });
 
+      const emitSpy = sinon.spy(EventSubscriberEmitter, 'emit');
       const updateObj = { organization_id: org1.id };
       const response = await request(server)
         .post(`/api/v1/users/${user1.uuid}/organizations`)
         .send(updateObj)
         .set('Cookie', await createSessionCookiesForTest(user1.uuid));
+      emitSpy.restore();
       expect(response.status).to.equal(200);
+      expect(emitSpy.calledWith('user:updated', sinon.match({ uuid: user1.uuid }))).to.be.true;
 
       const orgMembership = await UserOrganization.findOne({
         where: {
@@ -1172,6 +1176,28 @@ describe('Users', async () => {
       expect(orgMembership).to.exist;
 
       await org1.destroy();
+    });
+    it('should include organizations with admin_role in user event payloads', async () => {
+      const orgSystem1 = await OrganizationSystem.create({ name: 'LibreTextsMain', logo: '' });
+      const org1 = await Organization.create({ name: 'LibreTexts', system_id: orgSystem1.id });
+      const user1 = await User.create({
+        uuid: uuidv4(),
+        email: 'info@libretexts.org',
+      });
+      await UserOrganization.create({ user_id: user1.uuid, organization_id: org1.id, admin_role: 'org_admin' });
+
+      const payload = await withUserOrganizations(user1.get({ plain: true }));
+      expect(payload).to.not.have.property('password');
+      expect(payload.organizations).to.deep.equal([{
+        id: org1.id,
+        name: 'LibreTexts',
+        logo: null,
+        system: { id: orgSystem1.id, name: 'LibreTextsMain', logo: '' },
+        user_organization: { admin_role: 'org_admin' },
+      }]);
+
+      await org1.destroy();
+      await orgSystem1.destroy();
     });
     it('should add user to default organization', async () => {
       const org1 = await Organization.create({ name: 'LibreTexts', is_default: true });
@@ -1209,11 +1235,14 @@ describe('Users', async () => {
       });
       await UserOrganization.create({ user_id: user1.uuid, organization_id: org1.id });
 
+      const emitSpy = sinon.spy(EventSubscriberEmitter, 'emit');
       const response = await request(server)
         .delete(`/api/v1/users/${user1.uuid}/organizations/${org1.id}`)
         .set('Cookie', await createSessionCookiesForTest(user1.uuid));
+      emitSpy.restore();
 
       expect(response.status).to.equal(200);
+      expect(emitSpy.calledWith('user:updated', sinon.match({ uuid: user1.uuid }))).to.be.true;
       const orgMembership = await UserOrganization.findOne({
         where: {
           [Op.and]: [
