@@ -261,6 +261,14 @@ export class EventSubscriberController {
       organizations: [organization],
     };
 
+    const userOrganizations = [{
+      id: organization.id,
+      name: organization.name,
+      logo: organization.logo,
+      system: { id: organization_system.id, name: organization_system.name, logo: organization_system.logo },
+      user_organization: { admin_role: "org_admin" },
+    }];
+
     const application_access = [
       {
         application_id: 1,
@@ -290,10 +298,11 @@ export class EventSubscriberController {
 
     switch (event) {
       case "user:created":
-        return user;
+        return { ...user, organizations: userOrganizations };
       case "user:updated":
         return {
           ...user,
+          organizations: userOrganizations,
           first_name: "Updated Test",
           verify_status: "verified",
         };

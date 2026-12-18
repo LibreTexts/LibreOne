@@ -534,6 +534,7 @@ export class UserController {
         user_id: uuid,
         organization_id: orgID,
       });
+      EventSubscriberEmitter.emit('user:updated', foundUser.get({ plain: true }));
     }
 
     return res.send({
@@ -1507,6 +1508,7 @@ export class UserController {
     }
 
     await foundUserOrg.destroy();
+    EventSubscriberEmitter.emit('user:updated', foundUser.get({ plain: true }));
 
     return res.send({});
   }
