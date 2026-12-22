@@ -95,6 +95,12 @@ export const verifyEmailSchema = joi.object({
   code: joi.number().integer().min(100000).max(999999).required(),
 });
 
+export const passwordLoginSchema = joi.object({
+  email: emailValidator.required(),
+  password: joi.string().max(1024).required(),
+  service: joi.string().uri({ scheme: ['https', 'http'] }),
+});
+
 export const initLoginQuerySchema = joi.object({
   redirectURI: joi.string().uri({ relativeOnly: true }),
   redirectCASServiceURI: joi.string().uri(),

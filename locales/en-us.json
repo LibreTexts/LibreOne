@@ -123,6 +123,15 @@
     "change_email": "Change email",
     "digit": "Digit {n} of 6"
   },
+  "login": {
+    "header": "Sign in to LibreOne",
+    "noaccount": "New to LibreTexts? {register}",
+    "register": "Create an account",
+    "forgotpassword": "Forgot password?",
+    "invalid": "That email and password don't match.",
+    "blocked": "This account can't sign in. Please contact LibreTexts support.",
+    "ratelimited": "Too many attempts. Try again in a few minutes."
+  },
   "complete_registration_name": {
     "header": "First things first.",
     "tagline": "What should we call you?",

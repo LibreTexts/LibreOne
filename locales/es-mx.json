@@ -112,6 +112,15 @@
     "change_email": "Cambiar correo",
     "digit": "Dígito {n} de 6"
   },
+  "login": {
+    "header": "Inicia sesión en LibreOne",
+    "noaccount": "¿Nuevo en LibreTexts? {register}",
+    "register": "Crea una cuenta",
+    "forgotpassword": "¿Olvidaste tu contraseña?",
+    "invalid": "El correo y la contraseña no coinciden.",
+    "blocked": "Esta cuenta no puede iniciar sesión. Comunícate con el soporte de LibreTexts.",
+    "ratelimited": "Demasiados intentos. Inténtalo de nuevo en unos minutos."
+  },
   "complete_registration_name": {
     "header": "Primero lo primero.",
     "tagline": "¿Cómo debemos llamarte?",

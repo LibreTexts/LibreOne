@@ -34,6 +34,7 @@ import type {
   VerifyEmailBody,
   CompleteLoginQuery,
   InitLoginQuery,
+  PasswordLoginBody,
   InitResetPasswordBody,
   ResetPasswordBody,
   TokenAuthenticationVerificationResult,
@@ -49,6 +50,7 @@ import { LoginEventController } from '@server/controllers/LoginEventController';
 import { XMLParser } from 'fast-xml-parser';
 import { EventSubscriberEmitter } from '@server/events/EventSubscriberEmitter';
 import { AppLicenseController } from './AppLicenseController';
+import { consumePasswordLoginAttempt } from '../rateLimiters';
 import {
   consentTextVersion,
   getPolicyStatus,
@@ -82,6 +84,8 @@ const CAS_LOGIN = `${CAS_BASE}/cas/login`;
 const CAS_CALLBACK = `${SESSION_DOMAIN}/api/v1/auth/cas-callback`;
 const CAS_VALIDATE = `${CAS_BASE}/cas/p3/serviceValidate`;
 const CAS_LOGOUT = `${CAS_BASE}/cas/logout`;
+// bcrypt hash of a random string, compared against when no account matches.
+const PASSWORD_LOGIN_DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
 
 export class AuthController {
   private ssm: SSMClient;
@@ -210,6 +214,28 @@ export class AuthController {
       .setAudience(SESSION_DOMAIN)
       .setExpirationTime('7d')
       .sign(SESSION_SECRET);
+  }
+
+  /**
+   * Creates the encrypted JWT that CAS token authentication accepts as `/cas/login?token=`.
+   * CAS validates it with the secrets on the LibreOne `cas-callback` registered service.
+   *
+   * @param uuid - The User UUID to sign in as.
+   * @returns The compact JWE.
+   */
+  static async createCASLoginToken(uuid: string): Promise<string> {
+    const casSignSecret = new TextEncoder().encode(process.env.CAS_JWT_SIGN_SECRET);
+    const casEncryptSecret = new TextEncoder().encode(process.env.CAS_JWT_ENCRYPT_SECRET);
+    const casJWT = await new SignJWT({ sub: uuid })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuedAt()
+      .setIssuer(SESSION_DOMAIN)
+      .setAudience(CAS_BASE || SESSION_DOMAIN)
+      .setExpirationTime('1m')
+      .sign(casSignSecret);
+    return new CompactEncrypt(new TextEncoder().encode(casJWT))
+      .setProtectedHeader({ alg: 'A256KW', enc: 'A256GCM' })
+      .encrypt(casEncryptSecret);
   }
 
   /**
@@ -895,18 +921,7 @@ export class AuthController {
     // create SSO session tokens
     let casJWE: string | null = null;
     if (shouldCreateSSOSession) {
-      const casSignSecret = new TextEncoder().encode(process.env.CAS_JWT_SIGN_SECRET);
-      const casEncryptSecret = new TextEncoder().encode(process.env.CAS_JWT_ENCRYPT_SECRET);
-      const casJWT = await new SignJWT({ sub: foundUser.uuid })
-        .setProtectedHeader({ alg: 'HS256' })
-        .setIssuedAt()
-        .setIssuer(SESSION_DOMAIN)
-        .setAudience(CAS_BASE || SESSION_DOMAIN)
-        .setExpirationTime('1m')
-        .sign(casSignSecret);
-      casJWE = await new CompactEncrypt(new TextEncoder().encode(casJWT))
-        .setProtectedHeader({ alg: 'A256KW', enc: 'A256GCM' })
-        .encrypt(casEncryptSecret);
+      casJWE = await AuthController.createCASLoginToken(foundUser.uuid);
       const state = JSON.stringify({
         redirectURI: getRedirectURI(source, adaptToken),
       });
@@ -1436,6 +1451,59 @@ export class AuthController {
   }
 
   /**
+   * Checks email/password credentials, then returns a CAS URL that opens the SSO session.
+   * The token is always issued for LibreOne's own `cas-callback` service (the only one holding the
+   * token secrets). When another service started the sign-in, `cas-callback` forwards the browser to
+   * `/cas/login?service=<that service>`, where the new SSO session (and the AFTER_SSO interrupt) issue its ticket.
+   *
+   * @param req - Incoming API request.
+   * @param res - Outgoing API response.
+   * @returns The fulfilled API response.
+   */
+  public async loginWithPassword(req: Request, res: Response): Promise<Response> {
+    const { password, service } = req.body as PasswordLoginBody;
+    const email = normalizeEmail(req.body.email);
+
+    const retryAfter = await consumePasswordLoginAttempt(email);
+    if (retryAfter !== null) {
+      return errors.tooManyRequests(res, retryAfter);
+    }
+
+    const foundUser = await User.unscoped().findOne({ where: { email } });
+    // Compare even when there is no account (or no password, e.g. IdP users) so timing does not reveal which emails exist.
+    const passMatch = await bcrypt.compare(password, foundUser?.password || PASSWORD_LOGIN_DUMMY_HASH);
+    if (!foundUser || !foundUser.password || !passMatch) {
+      return errors.unauthorized(res);
+    }
+    // Same account states the CAS JDBC handler rejects (field-disabled / field-expired).
+    if (foundUser.disabled || foundUser.expired) {
+      return errors.forbidden(res);
+    }
+
+    if (service && service !== CAS_CALLBACK) {
+      const prodCookieConfig: CookieOptions = {
+        sameSite: 'lax',
+        domain: COOKIE_DOMAIN,
+        secure: true,
+      };
+      // Always a CAS URL, never the raw service, so this cannot become an open redirect.
+      res.cookie('cas_state', JSON.stringify({
+        redirectURI: `${CAS_LOGIN}?${new URLSearchParams({ service }).toString()}`,
+      }), {
+        httpOnly: true,
+        ...(process.env.NODE_ENV === 'production' && prodCookieConfig),
+      });
+    }
+
+    const token = await AuthController.createCASLoginToken(foundUser.uuid);
+    return res.send({
+      data: {
+        redirectURL: `${CAS_LOGIN}?${new URLSearchParams({ service: CAS_CALLBACK, token }).toString()}`,
+      },
+    });
+  }
+
+  /**
    * Redirects the browser to the CAS login server after generating state and nonce parameters.
    *
    * @param req - Incoming API request.
@@ -1668,7 +1736,7 @@ export class AuthController {
       return errors.internalServerError(res);
     }
 
-    const foundUser = await User.findOne({ where: { email } });
+    const foundUser = await User.unscoped().findOne({ where: { email } });
     if (!foundUser) {
       return res.send(response);
     }

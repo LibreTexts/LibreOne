@@ -30,6 +30,27 @@ const unauthLimiter = new RateLimiterMemory({
   duration: WINDOW_SECONDS,
 });
 
+// shortcut: in-memory, so each instance counts separately; move to a shared store if instances scale out.
+const passwordLoginLimiter = new RateLimiterMemory({
+  points: 10,
+  duration: 15 * 60,
+});
+
+/**
+ * Counts a password sign-in attempt for an account, on top of the per-IP limits.
+ *
+ * @param email - Normalized email the attempt targets.
+ * @returns Seconds to wait if the account is over its limit, otherwise null.
+ */
+export async function consumePasswordLoginAttempt(email: string): Promise<number | null> {
+  try {
+    await passwordLoginLimiter.consume(email);
+    return null;
+  } catch (rejection) {
+    return rejectionRetryAfter(rejection);
+  }
+}
+
 type Tier = 'api' | 'usr' | 'ip';
 
 export interface ResolvedLimit {

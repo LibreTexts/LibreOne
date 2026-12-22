@@ -77,6 +77,12 @@ export type CheckCASInterruptQuery = {
   username: string;
 };
 
+export type PasswordLoginBody = {
+  email: string;
+  password: string;
+  service?: string;
+};
+
 export type InitLoginQuery = {
   redirectURI?: string;
   redirectCASServiceURI?: string;

@@ -90,6 +90,11 @@ authRouter.route('/login').get(
   catchInternal((req, res) => controller.initLogin(req, res)),
 );
 
+authRouter.route('/password-login').post(
+  validate(AuthValidator.passwordLoginSchema, 'body'),
+  catchInternal((req, res) => controller.loginWithPassword(req, res)),
+);
+
 authRouter.route('/cas-callback').get(
   validate(AuthValidator.completeLoginSchema, 'query'),
   catchInternal((req, res) => controller.completeLogin(req, res)),

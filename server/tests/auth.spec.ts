@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid';
 import Joi from 'joi';
 import { randomBytes } from 'crypto';
 import { Op } from 'sequelize';
+import bcrypt from 'bcryptjs';
 import { server } from '..';
 import {
   Application,
@@ -482,6 +483,51 @@ describe('Authentication and Authorization', async () => {
         code: 'bad_request',
       });
 
+    });
+  });
+
+  describe('Password Login', () => {
+    const PASSWORD = 'ThisIsASuperStrongPassword!';
+    const createPasswordUser = async (props: Partial<User> = {}) => User.create({
+      uuid: uuidv4(),
+      email: 'info@libretexts.org',
+      password: await bcrypt.hash(PASSWORD, 10),
+      ...props,
+    });
+
+    it('should return a CAS token URL and forward to the requested service', async () => {
+      await createPasswordUser();
+      const service = 'https://commons.libretexts.org/api/v1/oidc/libretexts';
+      const response = await request(server)
+        .post('/api/v1/auth/password-login')
+        .send({ email: 'Info@LibreTexts.org', password: PASSWORD, service });
+
+      expect(response.status).to.equal(200);
+      const redirect = new URL(response.body.data.redirectURL);
+      expect(redirect.pathname).to.equal('/cas/login');
+      expect(redirect.searchParams.get('service')).to.match(/\/api\/v1\/auth\/cas-callback$/);
+      expect(redirect.searchParams.get('token')).to.be.a('string').and.not.be.empty;
+      const casState = (response.get('Set-Cookie') ?? []).find((c) => c.startsWith('cas_state='));
+      expect(casState).to.exist;
+      const state = JSON.parse(decodeURIComponent(casState!.split(';')[0].slice('cas_state='.length)));
+      expect(new URL(state.redirectURI).searchParams.get('service')).to.equal(service);
+    });
+
+    it('should reject a wrong password', async () => {
+      await createPasswordUser();
+      const response = await request(server)
+        .post('/api/v1/auth/password-login')
+        .send({ email: 'info@libretexts.org', password: 'nope' });
+      expect(response.status).to.equal(401);
+      expect(response.get('Set-Cookie') ?? []).to.be.empty;
+    });
+
+    it('should reject a disabled account with the right password', async () => {
+      await createPasswordUser({ disabled: true });
+      const response = await request(server)
+        .post('/api/v1/auth/password-login')
+        .send({ email: 'info@libretexts.org', password: PASSWORD });
+      expect(response.status).to.equal(403);
     });
   });
 
