@@ -1291,6 +1291,11 @@
                         "nullable": true,
                         "description": "Launchpad link for signed-out visitors. Falls back to main_url when unset."
                     },
+                    "login_url": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "Starts a fresh sign-in at the application. Used to resume sign-in after a LibreOne interrupt. Falls back to main_url when unset."
+                    },
                     "cas_service_url": {
                         "type": "string",
                         "required": true

@@ -7,7 +7,7 @@ import { getPolicyStatus } from '@server/services/policies';
  * Returns serviceURL only if it's a LibreOne path (from the SSR gate) or an OAuth authorize URL whose
  * redirect_uri starts with a registered application's CAS service URL. A bare service URL (CAS often
  * reduces OIDC sign-ins to the client's callback) can't be resumed without code/state or a ticket,
- * so it returns that application's main_url instead.
+ * so it returns that application's login_url (restarts sign-in on the CAS session) or main_url.
  */
 async function registeredReturnURL(serviceURL: string | null): Promise<string | null> {
   if (!serviceURL) return null;
@@ -22,10 +22,10 @@ async function registeredReturnURL(serviceURL: string | null): Promise<string | 
   const service = new URL(serviceURL);
   const redirectURI = service.searchParams.get('redirect_uri');
   const target = redirectURI ?? service.href;
-  const apps = await Application.findAll({ attributes: ['cas_service_url', 'main_url'] });
+  const apps = await Application.findAll({ attributes: ['cas_service_url', 'main_url', 'login_url'] });
   const app = apps.find((a) => a.cas_service_url && target.startsWith(a.cas_service_url));
   if (!app) return null;
-  return redirectURI ? service.href : app.main_url;
+  return redirectURI ? service.href : (app.login_url ?? app.main_url);
 }
 
 export default async function onBeforeRender(pageContext: PageContextServer) {

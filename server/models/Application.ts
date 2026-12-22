@@ -44,6 +44,10 @@ export class Application extends Model {
   @Column(DataType.STRING)
   declare anon_url: string | null;
 
+  // Starts a fresh sign-in at the app, used to resume after an interrupt. Falls back to main_url.
+  @Column(DataType.STRING)
+  declare login_url: string | null;
+
   @AllowNull(false)
   @Column(DataType.STRING)
   declare cas_service_url: string;

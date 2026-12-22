@@ -258,6 +258,8 @@ describe('Consent at account creation (SSO and auto-provision)', () => {
         expect(await returnTo(authorize)).to.equal(authorize);
         expect(await returnTo(app.cas_service_url)).to.equal('https://commons.libretexts.org');
         expect(await returnTo('https://unregistered.libretexts.org/cb')).to.equal('/home');
+        await app.update({ login_url: 'https://commons.libretexts.org/api/v1/auth/login' });
+        expect(await returnTo(app.cas_service_url)).to.equal('https://commons.libretexts.org/api/v1/auth/login');
       } finally {
         await app.destroy();
       }

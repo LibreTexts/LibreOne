@@ -292,7 +292,7 @@ describe('Applications', async () => {
     it('should reject non-http(s) or oversized URLs on update', async () => {
       const app1 = await Application.create(testAppData());
 
-      for (const field of ['main_url', 'anon_url']) {
+      for (const field of ['main_url', 'anon_url', 'login_url']) {
         for (const url of ['javascript:alert(1)', `https://libretexts.org/${'a'.repeat(250)}`]) {
           const response = await request(server)
             .patch(`/api/v1/applications/${app1.id}`)

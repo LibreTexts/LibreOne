@@ -48,3 +48,4 @@ npm run policy:publish -- --type privacy_policy --label 2021-01-01 --file pp-202
 | `0005_normalize_email_case.sql` | | | |
 | `0006_event_subscriber_admin_role_and_license_flags.sql` | | | |
 | `0007_policy_acceptance.sql` | | | |
+| `0008_application_login_url.sql` | | | |
