@@ -1,6 +1,6 @@
 {
   "name": "@libretexts/libreone",
-  "version": "1.65.0",
+  "version": "1.66.0-rc.1",
   "main": "server/index.ts",
   "type": "module",
   "scripts": {
